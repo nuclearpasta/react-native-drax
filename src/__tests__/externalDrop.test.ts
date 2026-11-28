@@ -379,17 +379,17 @@ describe('onExternalDrop', () => {
 /**
  * A foreign hover with its centre at content y; `receiver` is the row under it
  * (a row id), the list, or none. Like dispatch at drag-over, monitorOffset and
- * dragAbsolutePosition are the hover centre; the finger is `fingerY` below it.
+ * dragAbsolutePosition are the hover centre and there is no dragTouchPosition;
+ * the grab offset puts the finger `fingerY` below the centre.
  */
 function hoverAt(props: Props, y: number, receiver: string | undefined, fingerY = 0) {
   props.onMonitorDragOver({
     dragAbsolutePosition: { x: 50, y },
-    dragTouchPosition: { x: 50, y: y + fingerY },
     dragged: {
       id: 'blank',
       parentId: 'bank',
       payload: foreignPayload,
-      grabOffset: { x: 0, y: 0 },
+      grabOffset: { x: 50, y: 25 + fingerY },
       measurements: { x: 0, y: 0, width: 100, height: 50 },
     },
     receiver: receiver === undefined ? undefined : { id: receiver, parentId: receiver === LIST_ID ? undefined : LIST_ID },
