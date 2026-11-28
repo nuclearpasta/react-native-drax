@@ -876,16 +876,14 @@ export const SortableContainer = ({
       // of its rows is the receiver, so a row that refuses the drag
       // (receptive, dynamicReceptiveCallback) opens no gap. A 'touch' list
       // indexes at the finger, as its drop does, so the gap is where the
-      // insert lands even for an off-centre grab.
-      const touch =
+      // insert lands even for an off-centre grab. Drag-over events carry no
+      // dragTouchPosition, so the finger comes from the grab offset.
+      const finger =
         draxViewProps?.collisionAlgorithm === 'touch'
-          ? eventData.dragTouchPosition
+          ? fingerFromCentre(eventData)
           : undefined;
-      const gapPos = touch
-        ? {
-            x: contentPos.x + touch.x - eventData.dragAbsolutePosition.x,
-            y: contentPos.y + touch.y - eventData.dragAbsolutePosition.y,
-          }
+      const gapPos = finger
+        ? { x: contentPos.x + finger.x, y: contentPos.y + finger.y }
         : contentPos;
       const toIndex =
         onExternalDrop && numColumns <= 1 && receiver?.parentId === id
