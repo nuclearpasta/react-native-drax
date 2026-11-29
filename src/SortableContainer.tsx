@@ -836,18 +836,26 @@ export const SortableContainer = ({
     return providedSnapTarget ?? defaultSnapbackTarget;
   };
 
-  // A touch that may become a drag holds the flush (see flushIfReady).
+  // A touch that may become a drag holds the flush (see flushIfReady),
+  // until the last touch that began in this list ends. Tracked by
+  // identifier: nativeEvent.touches counts every touch on the screen.
+  const listTouchesRef = useRef(new Set<number>());
   const onTouchStart = (event: GestureResponderEvent) => {
     draxViewProps?.onTouchStart?.(event);
+    for (const t of event.nativeEvent.changedTouches) listTouchesRef.current.add(t.identifier);
     sortable._internal.setPressActive(true);
+  };
+  const endTouches = (event: GestureResponderEvent) => {
+    for (const t of event.nativeEvent.changedTouches) listTouchesRef.current.delete(t.identifier);
+    if (listTouchesRef.current.size === 0) sortable._internal.setPressActive(false);
   };
   const onTouchEnd = (event: GestureResponderEvent) => {
     draxViewProps?.onTouchEnd?.(event);
-    if (event.nativeEvent.touches.length === 0) sortable._internal.setPressActive(false);
+    endTouches(event);
   };
   const onTouchCancel = (event: GestureResponderEvent) => {
     draxViewProps?.onTouchCancel?.(event);
-    if (event.nativeEvent.touches.length === 0) sortable._internal.setPressActive(false);
+    endTouches(event);
   };
 
   const handleMeasure = (event: any) => {

@@ -699,6 +699,7 @@ export const useSortableList = <T,>(
     order: number[];
     keys: string[];
     shifts: Record<string, Position>;
+    measurements: Map<string, SortableItemMeasurement>;
   } | undefined>(undefined);
   const stableDataRef = useRef(stableData);
   stableDataRef.current = stableData;
@@ -747,6 +748,7 @@ export const useSortableList = <T,>(
       order: committedOrderRef.current,
       keys: committedKeyOrderRef.current,
       shifts: committedShiftsRef.current,
+      measurements: new Map(itemMeasurements.current),
     };
     pendingShiftRestoreRef.current = false;
     committedOrderRef.current = [];
@@ -784,15 +786,30 @@ export const useSortableList = <T,>(
     if (dragActiveRef.current || pendingOrderRef.current.length > 0
       || committedOrderRef.current.length > 0 || rawDataRef.current !== flushed.next) return;
     const oldItem = flushed.prev[index];
-    const shift = oldItem !== undefined ? flushed.shifts[keyExtractor(oldItem, index)] : undefined;
+    const newItem = flushed.next[index];
+    const oldKey = oldItem !== undefined ? keyExtractor(oldItem, index) : undefined;
+    const shift = oldKey !== undefined ? flushed.shifts[oldKey] : undefined;
     if (!shift || (Math.abs(shift.x) < 1 && Math.abs(shift.y) < 1)) return;
     const geometry = getGeometry();
     if (!geometry) return;
     const { finger, layout } = geometry;
-    const inside = (dx: number, dy: number) =>
-      finger.x >= layout.x + dx && finger.x <= layout.x + dx + layout.width
-      && finger.y >= layout.y + dy && finger.y <= layout.y + dy + layout.height;
-    if (inside(0, 0) || !inside(shift.x, shift.y)) return;
+    // The old item's rect before the flush, relative to the cell's layout
+    // now. The cell is laid out where the new item was drawn before the
+    // flush (its layout + shift). Rows of different sizes move the cell's
+    // origin, so the old item's own shift alone is only right for equal
+    // rows (the fallback when either row is unmeasured).
+    const oldM = flushed.measurements.get(oldKey!);
+    const newKey = newItem !== undefined ? keyExtractor(newItem, index) : undefined;
+    const newM = newKey !== undefined ? flushed.measurements.get(newKey) : undefined;
+    const newShift = (newKey !== undefined && flushed.shifts[newKey]) || { x: 0, y: 0 };
+    const old = oldM && newM
+      ? { x: oldM.x + shift.x - newM.x - newShift.x, y: oldM.y + shift.y - newM.y - newShift.y,
+        width: oldM.width, height: oldM.height }
+      : { ...shift, width: layout.width, height: layout.height };
+    const inside = (r: Position & ViewDimensions) =>
+      finger.x >= layout.x + r.x && finger.x <= layout.x + r.x + r.width
+      && finger.y >= layout.y + r.y && finger.y <= layout.y + r.y + r.height;
+    if (inside({ x: 0, y: 0, width: layout.width, height: layout.height }) || !inside(old)) return;
     committedOrderRef.current = flushed.order;
     committedKeyOrderRef.current = flushed.keys;
     committedShiftsRef.current = flushed.shifts;

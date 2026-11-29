@@ -191,15 +191,18 @@ const finishSnap = () => { act(() => mockCtx.hoverPositionSV.finishSnap()); sett
 const MOVED = ['B', 'C', 'A', 'D', 'E'];
 
 // RN touch events on the list container (they bubble up from the rows).
-const touch = (type: 'onTouchStart' | 'onTouchEnd' | 'onTouchCancel', touches: number) => {
-  act(() => mockDraxProps.get('list')![type]?.({ nativeEvent: { touches: Array(touches).fill({}) } } as never));
+// `touches` is every touch on the screen; `changedTouches` the one that changed.
+const touch = (type: 'onTouchStart' | 'onTouchEnd' | 'onTouchCancel', touches: number, id = 0) => {
+  act(() => mockDraxProps.get('list')![type]?.({
+    nativeEvent: { touches: Array(touches).fill({}), changedTouches: [{ identifier: id }] },
+  } as never));
   settle();
 };
 
 // A touch on a cell, bubbling to the list. pageX/pageY are root-relative here
 // (rootOffsetSV is 0,0).
 const touchCell = (cell: string, pos: { x: number; y: number }) => {
-  const event = { nativeEvent: { pageX: pos.x, pageY: pos.y, touches: [{}] } } as never;
+  const event = { nativeEvent: { pageX: pos.x, pageY: pos.y, touches: [{}], changedTouches: [{ identifier: 0 }] } } as never;
   act(() => {
     mockDraxProps.get(cell)!.onTouchStart?.(event);
     mockDraxProps.get('list')!.onTouchStart?.(event);
@@ -245,12 +248,23 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
   it('keeps the flush while another finger is still down', () => {
     setup();
     dragADownTwoAndRelease();
-    touch('onTouchStart', 1);
-    touch('onTouchStart', 2);
+    touch('onTouchStart', 1, 0);
+    touch('onTouchStart', 2, 1);
     finishSnap();
-    touch('onTouchEnd', 1);
+    touch('onTouchEnd', 1, 0);
     expect(sortable.data).toEqual(KEYS);
-    touch('onTouchCancel', 0);
+    touch('onTouchCancel', 0, 1);
+    expect(sortable.data).toEqual(MOVED);
+  });
+
+  it('applies the flush when the list\'s touch ends while a finger is down elsewhere', () => {
+    setup();
+    dragADownTwoAndRelease();
+    touch('onTouchStart', 2, 1); // finger 0 is down outside the list
+    finishSnap();
+    expect(sortable.data).toEqual(KEYS);
+    touch('onTouchEnd', 1, 1);
+    settle();
     expect(sortable.data).toEqual(MOVED);
   });
 
@@ -297,7 +311,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
   it('a touch seen after the flush ran but before its render commits keeps the old cells', () => {
     setup();
     dragADownTwoAndRelease();
-    const event = { nativeEvent: { pageX: slot(0).x, pageY: slot(0).y, touches: [{}] } } as never;
+    const event = { nativeEvent: { pageX: slot(0).x, pageY: slot(0).y, touches: [{}], changedTouches: [{ identifier: 0 }] } } as never;
     // One act: the snap end, finalizeDrag's rAF and the flush run, then the
     // touch arrives before React renders the flush.
     act(() => {
@@ -318,6 +332,42 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     mockCtx.dragPhaseSV.value = 'idle';
     start('cell1', slot(0));
     move(slot(0), 'cell1');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+  });
+
+  // Rows of different heights: the flush moves cell1's origin (A's 100 px row
+  // is no longer above it), so cell1's layout + B's shift misses where B was.
+  it('a touch hit-tested before the flush finds the old row with variable heights', () => {
+    const heights: Record<string, number> = { A: 100, B: 50, C: 50, D: 50, E: 50 };
+    const tops = (keys: string[]) => keys.map((_k, i) => keys.slice(0, i).reduce((y, k) => y + heights[k]!, 0));
+    const layout = (keys: string[]) => {
+      const y = tops(keys);
+      mockCtx.spatialIndexSV.value = [
+        entry('list', -1, 0, 0, 100, 300, true),
+        ...keys.map((k, i) => entry(`cell${i}`, 0, 0, y[i]!, 100, heights[k]!)),
+      ];
+      return y;
+    };
+    setup();
+    const y = layout(KEYS);
+    act(() => KEYS.forEach((k, i) => mockDraxProps.get(`cell${i}`)!.onMeasure!({ x: 0, y: y[i], width: 100, height: heights[k] } as never)));
+    act(() => mockDraxProps.get('list')!.onMeasure!({ x: 0, y: 0, width: 100, height: 300 } as never));
+    settle();
+    // Grabbed 25 px from A's top: the finger stays out of the 10% scroll band.
+    start('cell0', { x: 50, y: 60 });
+    move({ x: 50, y: 60 }, 'cell0');
+    move({ x: 50, y: 125 }, 'cell1');
+    move({ x: 50, y: 175 }, 'cell2');
+    releaseAt('cell0');
+    finishSnap();
+    expect(sortable.data).toEqual(MOVED);
+    layout(MOVED); // cell1 (C) is now laid out at 50-100
+    // B was drawn at 0-50 (layout 100 + shift -100); the touch began on cell1.
+    touchCell('cell1', { x: 50, y: 25 });
+    expect(sortable.data).toEqual(KEYS);
+    mockCtx.dragPhaseSV.value = 'idle';
+    start('cell1', { x: 50, y: 25 });
+    move({ x: 50, y: 25 }, 'cell1');
     expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
   });
 

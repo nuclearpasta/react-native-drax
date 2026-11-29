@@ -891,7 +891,7 @@ export interface SortableListInternal<T> {
    *  onDragStart → finalizeDrag). Blocks the deferred flush. */
   dragActiveRef: RefObject<boolean>;
   /** SortableContainer reports touches in the list: true on touch start,
-   *  false when the last touch ends. A touch down blocks the deferred flush. */
+   *  false when the last touch that began in the list ends. A touch down blocks the deferred flush. */
   setPressActive: (active: boolean) => void;
   /** SortableItem reports a touch start on cell `index`; `getGeometry` gives
    *  the finger and the cell's layout rect (root-relative). Undoes a flush
