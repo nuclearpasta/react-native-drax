@@ -15,8 +15,11 @@ import { Platform } from 'react-native';
 
 const STORAGE_KEY = 'drax-embed';
 
-/** `?embed=1` turns embed on for the session, `?embed=0` turns it off. */
-export const EMBED_BOOTSTRAP_SCRIPT = `(function(){try{var m=/[?&]embed=([^&#]*)/.exec(location.search);if(m){if(m[1]==='1'){sessionStorage.setItem('${STORAGE_KEY}','1')}else{sessionStorage.removeItem('${STORAGE_KEY}')}}if(sessionStorage.getItem('${STORAGE_KEY}')==='1'){document.documentElement.dataset.embed='1'}}catch(e){}})();`;
+/**
+ * `?embed=1` turns embed on for the session, `?embed=0` turns it off. The URL
+ * param is applied even when sessionStorage is blocked (third-party iframes).
+ */
+export const EMBED_BOOTSTRAP_SCRIPT = `(function(){var k='${STORAGE_KEY}',on=false,m=/[?&]embed=([^&#]*)/.exec(location.search);if(m){on=m[1]==='1';try{if(on){sessionStorage.setItem(k,'1')}else{sessionStorage.removeItem(k)}}catch(e){}}else{try{on=sessionStorage.getItem(k)==='1'}catch(e){}}if(on){document.documentElement.dataset.embed='1'}})();`;
 
 export const EMBED_CSS = 'html[data-embed="1"] [data-drax-chrome]{display:none!important}';
 
@@ -27,13 +30,18 @@ export const chromeProps: object =
 function readEmbedFlag(): boolean {
   if (Platform.OS !== 'web' || typeof document === 'undefined') return false;
   if (document.documentElement.dataset.embed === '1') return true;
-  // Fallback in case the bootstrap script did not run.
-  try {
-    const match = /[?&]embed=([^&#]*)/.exec(window.location.search);
-    if (match) {
-      if (match[1] === '1') window.sessionStorage.setItem(STORAGE_KEY, '1');
+  // Fallback in case the bootstrap script did not run. The URL wins; storage
+  // can throw in sandboxed or third-party iframes, so it is best effort only.
+  const match = /[?&]embed=([^&#]*)/.exec(window.location.search);
+  if (match) {
+    const on = match[1] === '1';
+    try {
+      if (on) window.sessionStorage.setItem(STORAGE_KEY, '1');
       else window.sessionStorage.removeItem(STORAGE_KEY);
-    }
+    } catch {}
+    return on;
+  }
+  try {
     return window.sessionStorage.getItem(STORAGE_KEY) === '1';
   } catch {
     return false;
