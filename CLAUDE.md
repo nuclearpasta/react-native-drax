@@ -10,6 +10,7 @@ Drag-and-drop framework for React Native (iOS, Android, Web). Current package ve
 - Single `HoverLayer`, per-view gesture handlers
 - Pan `enabled` / `activateAfterLongPress` are passed to RNGH as plain values from the `draggable` / `longPressDelay` props, not SharedValues (#267). A SharedValue written in an effect is stale when RNGH's config effect reads it on the JS thread (Reanimated `getSync` runs before the async set lands), so the first touch after `draggable` false→true missed. RNGH resends the full config in the same commit when a plain value changes.
 - Latest React features.
+- **Web touch-action**: `useDragGesture` passes `touchAction: 'none'` on web while the gesture is enabled (the `GestureDetector` is on the `DraxHandle` when `dragHandle` is set), else undefined (RNGH restores the view's own value for a disabled gesture). With `pan-y`/`pan-x` Chromium took the first touch move as a scroll and sent `pointercancel` (pointerdown, 2 moves, cancel), so touch drags never started; iOS Safari on the simulator dragged anyway. Trade-off: a swipe starting on a draggable doesn't scroll on web. In Chromium touch emulation the 8px gutters of the Reorderable Grid example don't start a scroll either (header and handle-row bodies do; iOS Safari gutters do; a static HTML grid of `none` tiles does too, cause not found). Repro: headless Chrome over CDP with `Emulation.setTouchEmulationEnabled` + `Input.dispatchTouchEvent` (a hold, then moves). Test: `useDragGesture web touch-action` in `src/hooks/__tests__/useDragGesture.test.ts`.
 
 
 ## Sortable Architecture

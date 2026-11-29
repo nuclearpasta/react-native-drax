@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 import type { DraxPanGestureConfig } from '../../compat';
 import { useDragGesture } from '../useDragGesture';
 
@@ -64,5 +66,34 @@ describe('useDragGesture end callbacks', () => {
     mockConfig.onFinalize(event, false);
     expect(mockHandleDragEnd).toHaveBeenCalledTimes(1);
     expect(mockHandleDragEnd).toHaveBeenCalledWith('item', 'zone', true, [], { x: 0, y: 0 });
+  });
+});
+
+// With touch-action pan-x/pan-y the browser claims the first touch move and
+// sends pointercancel, so a touch drag never activated on web.
+describe('useDragGesture web touch-action', () => {
+  const nativeOS = Platform.OS;
+  afterEach(() => {
+    Platform.OS = nativeOS;
+  });
+  const touchActionFor = (os: typeof Platform.OS, ...args: unknown[]) => {
+    Platform.OS = os;
+    (useDragGesture as (...a: unknown[]) => unknown)('item', sv(0), ...args);
+    return mockConfig.touchAction;
+  };
+
+  it('is none on a draggable view, with or without an axis lock or a handle', () => {
+    expect(touchActionFor('web', true, 250)).toBe('none');
+    expect(touchActionFor('web', true, 250, false, true)).toBe('none');
+    expect(touchActionFor('web', true, 250, undefined, undefined, undefined, undefined, sv({ x: 0, y: 0 }))).toBe('none');
+  });
+
+  it('is not none on a non-draggable view', () => {
+    expect(touchActionFor('web', false, 250)).not.toBe('none');
+  });
+
+  it('is unset on native', () => {
+    expect(touchActionFor('ios', true, 250)).toBeUndefined();
+    expect(touchActionFor('android', true, 250)).toBeUndefined();
   });
 });

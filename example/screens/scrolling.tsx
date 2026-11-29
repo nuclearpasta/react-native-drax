@@ -28,7 +28,6 @@ export default function Scrolling() {
             style={[styles.item, styles.item1]}
             dragPayload={1}
             longPressDelay={200}
-            scrollHorizontal
             hoverDraggingStyle={styles.hoverItem}
             hoverDraggingWithReceiverStyle={styles.hoverItemOverBucket}
             hoverDragReleasedStyle={styles.hoverItemReleased}
@@ -44,7 +43,6 @@ export default function Scrolling() {
             style={[styles.item, styles.item2]}
             dragPayload={2}
             longPressDelay={200}
-            scrollHorizontal
             hoverDraggingStyle={styles.hoverItem}
             hoverDraggingWithReceiverStyle={styles.hoverItemOverBucket}
             hoverDragReleasedStyle={styles.hoverItemReleased}
@@ -60,7 +58,6 @@ export default function Scrolling() {
             style={[styles.item, styles.item3]}
             dragPayload={3}
             longPressDelay={200}
-            scrollHorizontal
             hoverDraggingStyle={styles.hoverItem}
             hoverDraggingWithReceiverStyle={styles.hoverItemOverBucket}
             hoverDragReleasedStyle={styles.hoverItemReleased}
@@ -76,7 +73,6 @@ export default function Scrolling() {
             style={[styles.item, styles.item4]}
             dragPayload={4}
             longPressDelay={200}
-            scrollHorizontal
             hoverDraggingStyle={styles.hoverItem}
             hoverDraggingWithReceiverStyle={styles.hoverItemOverBucket}
             hoverDragReleasedStyle={styles.hoverItemReleased}

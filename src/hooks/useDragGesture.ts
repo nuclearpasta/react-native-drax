@@ -26,7 +26,6 @@ export const useDragGesture = (
   lockDragYPosition?: boolean,
   dragBoundsSV?: SharedValue<{ x: number; y: number; width: number; height: number } | null>,
   dragActivationFailOffset?: number,
-  scrollHorizontal?: boolean,
   handleOffsetSV?: SharedValue<Position>
 ) => {
   const {
@@ -52,15 +51,12 @@ export const useDragGesture = (
     handleDragEnd,
   } = useDraxInternalContext();
 
-  // On web, RNGH defaults touch-action to 'none' which blocks native scroll.
-  // Allow the scroll direction so users can scroll before long-press activates.
-  // SortableContainer freezes the scroll container when drag starts.
-  //
-  // Priority: lockDragYPosition (explicit axis lock → pan-x) > scrollHorizontal
-  // (hint from SortableItem for horizontal lists without axis lock) > default pan-y.
-  const touchAction = Platform.OS === 'web'
-    ? ((lockDragYPosition || scrollHorizontal) ? 'pan-x' : 'pan-y')
-    : undefined;
+  // On web, a touch that starts on a draggable (or its DraxHandle) must not
+  // pan the page: with pan-x/pan-y the browser claims the first move and
+  // sends pointercancel, so touch drags never activated. Scroll by starting
+  // the swipe outside draggables. A disabled gesture keeps the view's own
+  // touch-action (RNGH restores it).
+  const touchAction = Platform.OS === 'web' && enabled ? 'none' : undefined;
 
   const failOffset = dragActivationFailOffset !== undefined
     ? [-dragActivationFailOffset, dragActivationFailOffset] as [number, number]

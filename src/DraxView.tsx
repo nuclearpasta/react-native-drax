@@ -146,7 +146,6 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
     longPressDelay = defaultLongPressDelay,
     lockDragXPosition,
     lockDragYPosition,
-    scrollHorizontal,
     dragHandle,
     dragBoundsRef,
     children,
@@ -352,7 +351,6 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
     lockDragYPosition,
     dragBoundsSV,
     props.dragActivationFailOffset,
-    scrollHorizontal,
     dragHandle ? handleOffsetSV : undefined
   );
 
