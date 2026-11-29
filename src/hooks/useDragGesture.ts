@@ -58,11 +58,13 @@ export const useDragGesture = (
   // handleDragStart cancels the browser's touch scroll (setWebTouchScrollBlocked).
   // With no long-press the drag activates on the first move, too late to
   // cancel that move's scroll, so it gets 'none' (any move drags anyway).
+  // Only an enabled gesture: receivers/monitors also default to delay 0, and
+  // 'none' on them would block scroll of the lists/pages inside them.
   //
   // Priority: lockDragYPosition (explicit axis lock → pan-x) > scrollHorizontal
   // (hint from SortableItem for horizontal lists without axis lock) > default pan-y.
   const touchAction = Platform.OS === 'web'
-    ? (longPressDelay <= 0 ? 'none' : (lockDragYPosition || scrollHorizontal) ? 'pan-x' : 'pan-y')
+    ? (enabled && longPressDelay <= 0 ? 'none' : (lockDragYPosition || scrollHorizontal) ? 'pan-x' : 'pan-y')
     : undefined;
 
   const failOffset = dragActivationFailOffset !== undefined

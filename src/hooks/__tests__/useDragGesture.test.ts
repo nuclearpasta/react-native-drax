@@ -91,6 +91,11 @@ describe('useDragGesture web touch-action', () => {
     expect(touchActionFor('web', true, 0)).toBe('none');
   });
 
+  it('keeps pan-y on a disabled gesture without a long-press delay', () => {
+    expect(touchActionFor('web', false, 0)).toBe('pan-y');
+    expect(touchActionFor('web', false, 0, false, true)).toBe('pan-x');
+  });
+
   it('is unset on native', () => {
     expect(touchActionFor('ios', true, 0)).toBeUndefined();
   });
