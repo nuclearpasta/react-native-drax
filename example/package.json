@@ -32,9 +32,11 @@
   },
   "private": true,
   "devDependencies": {
+    "@types/subset-font": "^2",
     "expo-mcp": "~0.2.1",
     "react-native-builder-bob": "^0.40.13",
-    "react-native-monorepo-config": "^0.3.1"
+    "react-native-monorepo-config": "^0.3.1",
+    "subset-font": "^2.9.0"
   },
   "expo": {
     "install": {

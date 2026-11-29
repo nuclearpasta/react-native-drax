@@ -1,6 +1,6 @@
 import { FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import Icon from '../components/icons/Icon';
 import { useTheme } from '../components/ThemeContext';
 
 const DOCS_EXAMPLES_BASE =

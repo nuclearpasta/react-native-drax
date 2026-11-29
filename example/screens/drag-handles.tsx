@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, View, Text, FlatList } from 'react-native';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import Icon from '../components/icons/Icon';
 import {
   DraxProvider,
   DraxHandle,
