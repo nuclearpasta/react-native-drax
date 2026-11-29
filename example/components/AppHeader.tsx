@@ -1,7 +1,8 @@
 import { Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname, useRouter } from 'expo-router';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import { chromeProps, useEmbedMode } from './EmbedMode';
+import Icon from './icons/Icon';
 import { LogoMark } from './LogoMark';
 import { useTheme } from './ThemeContext';
 
@@ -15,9 +16,13 @@ export function AppHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const isHome = pathname === '/' || pathname === '';
+  const embed = useEmbedMode();
+
+  if (embed) return null;
 
   return (
     <View
+      {...chromeProps}
       style={[
         styles.safeArea,
         {
