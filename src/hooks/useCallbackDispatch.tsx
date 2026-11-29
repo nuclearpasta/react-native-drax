@@ -30,6 +30,7 @@ import {
   DraxViewReceiveStatus,
   isPosition,
 } from '../types';
+import { setWebTouchScrollBlocked } from '../webTouchScroll';
 import { isDraggable } from './useSpatialIndex';
 
 /** Style override to strip margins — hover is positioned via translateX/Y */
@@ -213,6 +214,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     // previous drag now, before this drag touches any sortable state.
     pendingSnapCompleteRef.current?.();
     dragEndedRef.current = false;
+    setWebTouchScrollBlocked(true);
 
     const draggedEntry = getViewEntry(draggedId);
     if (!draggedEntry) return;
@@ -558,6 +560,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     touchPosition?: Position
   ) => {
     dragEndedRef.current = true;
+    setWebTouchScrollBlocked(false);
     // receiverIdSV is already cleared on the UI thread in onDeactivate/onFinalize,
     // so the receiver's animated style resets immediately.
 

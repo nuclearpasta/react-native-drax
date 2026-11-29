@@ -24,7 +24,8 @@ export interface DraxPanGestureConfig {
   longPressDelay: number;
   maxPointers: number;
   shouldCancelWhenOutside: boolean;
-  /** Web: CSS touch-action for the gesture view while it is enabled. */
+  /** Web: CSS touch-action for the gesture view. Set to 'pan-y' or 'pan-x'
+   *  to allow native scrolling before the long-press activates. */
   touchAction?: string;
   /** Fail the gesture if finger moves more than this distance during activation.
    *  Prevents accidental drags when the user is trying to scroll. */

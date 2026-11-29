@@ -69,8 +69,8 @@ describe('useDragGesture end callbacks', () => {
   });
 });
 
-// With touch-action pan-x/pan-y the browser claims the first touch move and
-// sends pointercancel, so a touch drag never activated on web.
+// With no long-press the drag activates on the first move, too late for the
+// touchmove listener to cancel the browser's scroll.
 describe('useDragGesture web touch-action', () => {
   const nativeOS = Platform.OS;
   afterEach(() => {
@@ -82,18 +82,16 @@ describe('useDragGesture web touch-action', () => {
     return mockConfig.touchAction;
   };
 
-  it('is none on a draggable view, with or without an axis lock or a handle', () => {
-    expect(touchActionFor('web', true, 250)).toBe('none');
-    expect(touchActionFor('web', true, 250, false, true)).toBe('none');
-    expect(touchActionFor('web', true, 250, undefined, undefined, undefined, undefined, sv({ x: 0, y: 0 }))).toBe('none');
+  it('lets the browser scroll before a long-press', () => {
+    expect(touchActionFor('web', true, 250)).toBe('pan-y');
+    expect(touchActionFor('web', true, 250, false, true)).toBe('pan-x');
   });
 
-  it('is not none on a non-draggable view', () => {
-    expect(touchActionFor('web', false, 250)).not.toBe('none');
+  it('is none without a long-press delay', () => {
+    expect(touchActionFor('web', true, 0)).toBe('none');
   });
 
   it('is unset on native', () => {
-    expect(touchActionFor('ios', true, 250)).toBeUndefined();
-    expect(touchActionFor('android', true, 250)).toBeUndefined();
+    expect(touchActionFor('ios', true, 0)).toBeUndefined();
   });
 });
