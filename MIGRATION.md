@@ -826,8 +826,8 @@ use the `hover*Style` props).
   The list's `onDragEnd` also fires for foreign drops, with `item`
   undefined — guard on `item`. A foreign drag auto-scrolls the list by
   default (with or without `onExternalDrop`); set
-  `autoScrollForeignDrags={false}` to opt out. Either way a foreign drag
-  does not fire `onDragPositionChange` or show the drop indicator. Board
+  `autoScrollForeignDrags={false}` to opt out. A foreign drag never fires
+  `onDragPositionChange` or shows the drop indicator. Board
   columns still react to items from other columns of the same board.
 - **Row payloads.** `SortableItem` spreads your `payload` (only if it is an
   object) and then sets `index`, `originalIndex` and `item` on top. A
