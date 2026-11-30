@@ -110,8 +110,9 @@ export const DraxProvider = ({
       onProviderDragEnd,
       droppedItemsRef,
     });
-  // A drag in flight at unmount never reaches handleDragEnd.
-  useEffect(() => () => setWebTouchScrollBlocked(false), []);
+  // A drag in flight at unmount never reaches handleDragEnd. draggedIdSV is
+  // this provider's scroll-block owner (see useCallbackDispatch).
+  useEffect(() => () => setWebTouchScrollBlocked(draggedIdSV, false), [draggedIdSV]);
 
   // ── Root view ref ──────────────────────────────────────────────────
   const rootViewRef = useAnimatedRef<ComponentRef<typeof View>>();

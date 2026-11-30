@@ -321,6 +321,32 @@ describe('useCallbackDispatch web touch scroll', () => {
     expect(touchmovePrevented()).toBe(false);
   });
 
+  it('keeps touchmove cancelled until every provider ends its drag', () => {
+    Platform.OS = 'web';
+    const other = useCallbackDispatch({ ...deps, draggedIdSV: sv('drag') } as never);
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    other.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    dispatch.handleDragEnd('drag', '', true);
+    dispatch.handleDragEnd('drag', '', true);
+    expect(touchmovePrevented()).toBe(true);
+    other.handleDragEnd('drag', '', true);
+    expect(touchmovePrevented()).toBe(false);
+  });
+
+  it('releases a drag that never ends (its view unmounted) on the next touch', () => {
+    Platform.OS = 'web';
+    const touchstart = (touches: number) =>
+      (g.window as EventTarget).dispatchEvent(
+        Object.assign(new Event('touchstart'), { touches: { length: touches } })
+      );
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    // The dragged row unmounts: no onFinalize, so no handleDragEnd.
+    touchstart(2);
+    expect(touchmovePrevented()).toBe(true);
+    touchstart(1);
+    expect(touchmovePrevented()).toBe(false);
+  });
+
   it('adds no listener on native', () => {
     Platform.OS = 'ios';
     dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
