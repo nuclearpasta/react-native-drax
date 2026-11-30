@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, View, Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DraxProvider, DraxView } from 'react-native-drax';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import Icon from '../components/icons/Icon';
 import { useTheme } from '../components/ThemeContext';
 import { ExampleLinks } from '../components/ExampleLinks';
 

@@ -1,5 +1,6 @@
 import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
+import { EMBED_BOOTSTRAP_SCRIPT, EMBED_CSS } from '../components/EmbedMode';
 
 const TITLE = 'react-native-drax — Live Demo';
 const DESCRIPTION =
@@ -23,7 +24,8 @@ export default function Root({ children }: PropsWithChildren) {
   const { htmlAttributes, headNodes, bodyAttributes, bodyNodes } =
     useServerDocumentContext();
   return (
-    <html lang="en" {...htmlAttributes}>
+    // The embed bootstrap script sets data-embed on <html> before hydration.
+    <html lang="en" {...htmlAttributes} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -73,6 +75,9 @@ export default function Root({ children }: PropsWithChildren) {
 
         <link rel="icon" type="image/svg+xml" href="/react-native-drax/example/assets/favicon.svg" />
 
+        {/* Embed mode (?embed=1): flag <html> and hide chrome before first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: EMBED_BOOTSTRAP_SCRIPT }} />
+        <style dangerouslySetInnerHTML={{ __html: EMBED_CSS }} />
         <ScrollViewStyleReset />
         <style dangerouslySetInnerHTML={{ __html: darkModeCSS }} />
         {headNodes}
