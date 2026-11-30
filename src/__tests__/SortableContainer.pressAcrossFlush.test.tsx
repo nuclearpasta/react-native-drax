@@ -362,12 +362,13 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     finishSnap();
     expect(sortable.data).toEqual(MOVED);
     layout(MOVED); // cell1 (C) is now laid out at 50-100
-    // B was drawn at 0-50 (layout 100 + shift -100); the touch began on cell1.
-    touchCell('cell1', { x: 50, y: 25 });
+    // B was drawn at 0-50 (layout 100 + shift -100); the touch began on cell1
+    // at y 35, out of the 30 px auto-scroll band (it scrolls before the jitter gate).
+    touchCell('cell1', { x: 50, y: 35 });
     expect(sortable.data).toEqual(KEYS);
     mockCtx.dragPhaseSV.value = 'idle';
-    start('cell1', { x: 50, y: 25 });
-    move({ x: 50, y: 25 }, 'cell1');
+    start('cell1', { x: 50, y: 35 });
+    move({ x: 50, y: 35 }, 'cell1');
     expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
   });
 

@@ -1,5 +1,6 @@
 import { Platform, StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
+import { EmbedModeProvider } from '../components/EmbedMode';
 import { ThemeProvider, useTheme } from '../components/ThemeContext';
 
 // Lazy import to avoid crashing during static render pass (SSG).
@@ -22,9 +23,11 @@ function ThemedRoot() {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <ThemedRoot />
-    </ThemeProvider>
+    <EmbedModeProvider>
+      <ThemeProvider>
+        <ThemedRoot />
+      </ThemeProvider>
+    </EmbedModeProvider>
   );
 }
 
