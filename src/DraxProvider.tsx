@@ -1,5 +1,5 @@
 import type { ComponentRef, ReactNode, RefObject } from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useAnimatedRef, useSharedValue } from 'react-native-reanimated';
 
@@ -15,6 +15,7 @@ import type {
   DraxProviderProps,
   Position,
 } from './types';
+import { setWebTouchScrollBlocked } from './webTouchScroll';
 
 export const DraxProvider = ({
   style = styles.provider,
@@ -112,6 +113,9 @@ export const DraxProvider = ({
       droppedItemsRef,
     });
   onBeforeUnregisterRef.current = handleViewUnregister;
+  // A drag in flight at unmount never reaches handleDragEnd. draggedIdSV is
+  // this provider's scroll-block owner (see useCallbackDispatch).
+  useEffect(() => () => setWebTouchScrollBlocked(draggedIdSV, false), [draggedIdSV]);
 
   // ── Root view ref ──────────────────────────────────────────────────
   const rootViewRef = useAnimatedRef<ComponentRef<typeof View>>();

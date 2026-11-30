@@ -30,6 +30,7 @@ Changes marked as (BREAKING) may break your app logic. Changes marked as (BREAKI
 
 ### Fixed
 
+- Web: touch drag works in Chromium mobile browsers. Once a drag activates, a non-passive `touchmove` listener cancels the browser's scroll until the drag ends; before, the browser took the first move after the long-press as a scroll (`touch-action: pan-y`/`pan-x`) and sent `pointercancel`, so the drag never started. A swipe that starts on a draggable still scrolls when it moves before the long-press. A draggable with no `longPressDelay` (the `DraxView` default of 0) now has `touch-action: none`, since its drag activates on the first move, too late to cancel that move's scroll
 - Foreign-drop `toIndex` and gap on a single-column list with hidden (zero-size) rows: use each row's measured position instead of the uniform-slot path, so a drop after several hidden rows no longer lands one visible slot early
 - Foreign gap after an unechoed `onReorder`: map the data `toIndex` through `committedOrder` (`order.indexOf(toIndex)`) so the gap opens where the insert will land, not at the raw display index
 - Foreign gap height when no two neighbouring data rows are both visible: fall back to the gap between successive visible rows by position

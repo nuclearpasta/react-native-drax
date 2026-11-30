@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 import type { SpatialEntry, ViewRegistryEntry } from '../../types';
 import { useCallbackDispatch } from '../useCallbackDispatch';
 
@@ -294,5 +296,70 @@ describe('useCallbackDispatch event data', () => {
     const snap = draggedProps.onSnapEnd.mock.calls[0][0];
     expect(snap.dragged.grabOffset).toEqual(grabOffset);
     expect(snap.receiver.id).toBe('zone');
+  });
+});
+
+// Draggables keep touch-action pan-y/pan-x so a swipe scrolls before the
+// long-press. Chromium then took the first move after activation as a scroll
+// and sent pointercancel, unless a touchmove listener cancels it.
+describe('useCallbackDispatch web touch scroll', () => {
+  const nativeOS = Platform.OS;
+  const g = globalThis as { window?: unknown };
+  const nativeWindow = g.window;
+  let dispatch: ReturnType<typeof useCallbackDispatch>;
+  const touchmovePrevented = () => {
+    const e = new Event('touchmove', { cancelable: true });
+    (g.window as EventTarget).dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  beforeEach(() => {
+    g.window = new EventTarget();
+    dispatch = useCallbackDispatch(deps);
+  });
+  afterEach(() => {
+    Platform.OS = nativeOS;
+    g.window = nativeWindow;
+  });
+
+  it('cancels touchmove on web only while a drag is active', () => {
+    Platform.OS = 'web';
+    expect(touchmovePrevented()).toBe(false);
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    expect(touchmovePrevented()).toBe(true);
+    dispatch.handleDragEnd('drag', '', true);
+    expect(touchmovePrevented()).toBe(false);
+  });
+
+  it('keeps touchmove cancelled until every provider ends its drag', () => {
+    Platform.OS = 'web';
+    const other = useCallbackDispatch({ ...deps, draggedIdSV: sv('drag') } as never);
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    other.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    dispatch.handleDragEnd('drag', '', true);
+    dispatch.handleDragEnd('drag', '', true);
+    expect(touchmovePrevented()).toBe(true);
+    other.handleDragEnd('drag', '', true);
+    expect(touchmovePrevented()).toBe(false);
+  });
+
+  it('releases a drag that never ends (its view unmounted) on the next touch', () => {
+    Platform.OS = 'web';
+    const touchstart = (touches: number) =>
+      (g.window as EventTarget).dispatchEvent(
+        Object.assign(new Event('touchstart'), { touches: { length: touches } })
+      );
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    // The dragged row unmounts: no onFinalize, so no handleDragEnd.
+    touchstart(2);
+    expect(touchmovePrevented()).toBe(true);
+    touchstart(1);
+    expect(touchmovePrevented()).toBe(false);
+  });
+
+  it('adds no listener on native', () => {
+    Platform.OS = 'ios';
+    dispatch.handleDragStart('drag', { x: 22, y: 24 }, grabOffset);
+    expect(touchmovePrevented()).toBe(false);
+    dispatch.handleDragEnd('drag', '', true);
   });
 });
