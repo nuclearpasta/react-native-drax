@@ -62,6 +62,8 @@ export const DraxProvider = ({
   const droppedItemsRef = useRef<Map<string, Set<string>>>(new Map());
 
   // ── Spatial index + registry ───────────────────────────────────────
+  // Ends a drag whose dragged view unregisters (set below, after dispatch).
+  const onBeforeUnregisterRef = useRef<(id: string) => void>(() => {});
   const {
     spatialIndexSV,
     scrollOffsetsSV,
@@ -71,7 +73,7 @@ export const DraxProvider = ({
     updateScrollOffset,
     updateViewProps,
     getViewEntry,
-  } = useSpatialIndex();
+  } = useSpatialIndex(onBeforeUnregisterRef);
 
   // ── Hover content (ref-based to avoid provider re-renders) ─────────
   // Store content in a ref so changing it doesn't re-render the entire tree.
@@ -88,7 +90,7 @@ export const DraxProvider = ({
   }, []);
 
   // ── Callback dispatch ──────────────────────────────────────────────
-  const { handleDragStart, handleReceiverChange, handleDragEnd } =
+  const { handleDragStart, handleReceiverChange, handleDragEnd, handleViewUnregister } =
     useCallbackDispatch({
       getViewEntry,
       spatialIndexSV,
@@ -110,6 +112,7 @@ export const DraxProvider = ({
       onProviderDragEnd,
       droppedItemsRef,
     });
+  onBeforeUnregisterRef.current = handleViewUnregister;
   // A drag in flight at unmount never reaches handleDragEnd. draggedIdSV is
   // this provider's scroll-block owner (see useCallbackDispatch).
   useEffect(() => () => setWebTouchScrollBlocked(draggedIdSV, false), [draggedIdSV]);
