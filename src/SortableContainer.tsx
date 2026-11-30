@@ -97,6 +97,7 @@ export const SortableContainer = ({
     autoScrollJumpRatio,
     autoScrollBackThreshold,
     autoScrollForwardThreshold,
+    autoScrollForeignDrags,
     onDragStart: onDragStartCallback,
     onDragPositionChange: onDragPositionChangeCallback,
     onDragEnd: onDragEndCallback,
@@ -154,6 +155,10 @@ export const SortableContainer = ({
   // Next frame, same receiver at R-1 would move backward — skip it.
   const lastMoveReceiverRef = useRef<number | undefined>(undefined);
   const lastMoveDirectionRef = useRef<number>(0); // +1 forward, -1 backward
+  /** The gap a foreign drag has open: its index and what it was built from. */
+  const foreignGapRef = useRef<
+    { index: number; base: Record<string, Position>; data: unknown[] } | undefined
+  >(undefined);
 
 
   const { freeze: freezeScroll, unfreeze: unfreezeScroll } = useWebScrollFreeze(scrollRef);
@@ -350,9 +355,13 @@ export const SortableContainer = ({
         ...measurements.map((m) => main(m) + (horizontal ? m.width : m.height))
       );
       if (main(pos) > farEdge) return itemCount;
-      const slot = getSlotFromPosition(pos, itemCount);
-      const meas = measurements[slot];
-      return slot + (meas && isAfter(meas) ? 1 : 0);
+      // A list indexes through the per-row loop below, which skips hidden
+      // (zero-size) rows; only a grid uses the uniform slots.
+      if (grid) {
+        const slot = getSlotFromPosition(pos, itemCount);
+        const meas = measurements[slot];
+        return slot + (meas && isAfter(meas) ? 1 : 0);
+      }
     }
     for (let i = 0; i < itemCount; i++) {
       const meas = measurements[i];
@@ -400,6 +409,137 @@ export const SortableContainer = ({
     lastMoveDirectionRef.current = 0;
   };
 
+  // ── Foreign-drag gap ────────────────────────────────────────────────
+
+  /** Display slot of data index `index` (a splice point) in the committed order. */
+  const getGapSlot = (index: number) => {
+    const order = committedOrderRef.current.length > 0
+      ? committedOrderRef.current
+      : rawData.map((_, i) => i);
+    // `index` is a data-array toIndex (splice point). Map it to the display
+    // slot of that data index in `order` so the gap opens where
+    // data.splice(toIndex, 0, item) will land when the parent has not echoed
+    // onReorder (committedOrder !== identity). Append (toIndex === length)
+    // has no entry in `order` → open at the end.
+    const pos = order.indexOf(index);
+    return { order, displayIndex: pos >= 0 ? pos : order.length };
+  };
+
+  /**
+   * The row gap, from the first two adjacent rendered rows; if none (hidden
+   * rows between every visible pair), from any two successive visible rows
+   * by position.
+   */
+  const getRowGap = (): number => {
+    for (let i = 0; i + 1 < itemCount; i++) {
+      const a = getMeasurementByOriginalIndex(i);
+      const b = getMeasurementByOriginalIndex(i + 1);
+      if (a && b && a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0) {
+        // Zero or overlapping first adjacent pair: fall through to successive
+        // visible rows by position (same as the pre-extract inline logic).
+        const g = horizontal ? b.x - a.x - a.width : b.y - a.y - a.height;
+        if (g > 0) return g;
+        break;
+      }
+    }
+    const visible: SortableItemMeasurement[] = [];
+    for (let i = 0; i < itemCount; i++) {
+      const m = getMeasurementByOriginalIndex(i);
+      if (m && m.width > 0 && m.height > 0) visible.push(m);
+    }
+    visible.sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+    for (let i = 0; i + 1 < visible.length; i++) {
+      const a = visible[i]!;
+      const b = visible[i + 1]!;
+      const g = horizontal ? b.x - a.x - a.width : b.y - a.y - a.height;
+      if (g > 0) return g;
+    }
+    return 0;
+  };
+
+  /**
+   * Open a gap at data-array `index` (`toIndex`) for a foreign drag, as 0.11
+   * did: every display row from the matching slot on shifts by the dragged
+   * view's size plus the row gap. Only rows are shifted, so unmeasured
+   * (unrendered) rows don't matter. Lists only, not grids.
+   */
+  const openForeignGap = (index: number, size: number) => {
+    const base = committedShiftsRef.current;
+    const gap = foreignGapRef.current;
+    if (gap && gap.index === index && gap.base === base && gap.data === rawData) return;
+    foreignGapRef.current = { index, base, data: rawData };
+    const { order, displayIndex } = getGapSlot(index);
+    const rowGap = getRowGap();
+    const delta = size + rowGap;
+    const shifts = { ...base };
+    for (let d = displayIndex; d < order.length; d++) {
+      const origIdx = order[d]!;
+      const item = rawData[origIdx];
+      if (item === undefined) continue;
+      const key = keyExtractor(item, origIdx);
+      const held = base[key] ?? { x: 0, y: 0 };
+      shifts[key] = horizontal
+        ? { x: held.x + delta, y: held.y }
+        : { x: held.x, y: held.y + delta };
+    }
+    instantClearSV.value = false;
+    shiftsJSRef.current = shifts;
+    shiftsRef.value = shifts;
+  };
+
+  /**
+   * Root position where a foreign drop at data index `index` lands: the gap,
+   * as in 0.11 (DraxList.js:298-313 snaps to the receiving row's unshifted
+   * top-left, the slot the gap opened at). That is the committed position of
+   * the first visible row at or after the gap slot, or, at the end, the
+   * position after the last visible row before it. Undefined when no
+   * measured row decides it.
+   */
+  const getForeignGapSnapTarget = (index: number): Position | undefined => {
+    const container = containerMeasurementsRef.current;
+    if (!container) return undefined;
+    const { order, displayIndex } = getGapSlot(index);
+    const base = committedShiftsRef.current;
+    /** Committed (visual) rect of the row at display slot `d`, if measured. */
+    const rowAt = (d: number) => {
+      const origIdx = order[d]!;
+      const item = rawData[origIdx];
+      const meas = getMeasurementByOriginalIndex(origIdx);
+      if (item === undefined || !meas) return undefined;
+      const held = base[keyExtractor(item, origIdx)] ?? { x: 0, y: 0 };
+      return { ...meas, x: meas.x + held.x, y: meas.y + held.y };
+    };
+    let pos: Position | undefined;
+    for (let d = displayIndex; d < order.length && !pos; d++) {
+      const row = rowAt(d);
+      if (!row) break;
+      if (row.width > 0 && row.height > 0) pos = { x: row.x, y: row.y };
+    }
+    for (let d = displayIndex - 1; d >= 0 && !pos; d--) {
+      const row = rowAt(d);
+      if (!row) break;
+      if (row.width > 0 && row.height > 0) {
+        const rowGap = getRowGap();
+        pos = horizontal
+          ? { x: row.x + row.width + rowGap, y: row.y }
+          : { x: row.x, y: row.y + row.height + rowGap };
+      }
+    }
+    if (!pos) return undefined;
+    return {
+      x: container.x + pos.x - scrollPositionJSRef.current.x,
+      y: container.y + pos.y - scrollPositionJSRef.current.y,
+    };
+  };
+
+  const closeForeignGap = () => {
+    if (!foreignGapRef.current) return;
+    foreignGapRef.current = undefined;
+    instantClearSV.value = false;
+    shiftsJSRef.current = committedShiftsRef.current;
+    shiftsRef.value = committedShiftsRef.current;
+  };
+
   // ── Internal drag end handler ───────────────────────────────────────
 
   const handleInternalDragEnd = (
@@ -413,6 +553,7 @@ export const SortableContainer = ({
     stopScroll();
     unfreezeScroll();
     dropTargetVisibleSV.value = false;
+    closeForeignGap();
 
     const cancelled = isWithCancelledFlag(eventData) && eventData.cancelled;
 
@@ -451,6 +592,7 @@ export const SortableContainer = ({
 
     // Opt-in: a foreign view (not a board column item) dropped inside the list.
     // toIndex comes from the drop position, not from drag-over state.
+    let externalSnapTarget: Position | undefined;
     if (
       onExternalDrop &&
       totalDragEnd &&
@@ -487,6 +629,10 @@ export const SortableContainer = ({
         });
         if (toIndex !== undefined) {
           onExternalDrop({ toIndex, payload: dragged.payload, dragged });
+          // Over a row the gap was open: land in it, not on the row's centre.
+          if (numColumns <= 1 && receiver?.parentId === id) {
+            externalSnapTarget = getForeignGapSnapTarget(toIndex);
+          }
         }
       }
     }
@@ -514,6 +660,7 @@ export const SortableContainer = ({
     }
 
     if (droppedOutside) return undefined;
+    if (externalSnapTarget) return externalSnapTarget;
 
     // User hasn't moved — skip reorder, snap back to origin.
     // Don't clean up here — finalizeDrag handles it after snap completes.
@@ -669,6 +816,32 @@ export const SortableContainer = ({
   };
 
   const onMonitorDragOver = (eventData: DraxMonitorEventData) => {
+    const { dragged, receiver, monitorOffset } = eventData;
+    const draggedPayload = isSortableItemPayload(dragged.payload)
+      ? dragged.payload
+      : undefined;
+    const externalDrag = dragged.parentId !== id || !draggedPayload;
+    // A foreign drag (a DraxView, or an item from another list) auto-scrolls
+    // this list as in 0.11 (DraxList.js:457-471), unless
+    // autoScrollForeignDrags is false. It never reports position changes. An
+    // item from another column of the same board is not foreign: it may
+    // transfer here. Checked from the drag itself, not from the board's
+    // transferState, which the board monitor may set later in the same
+    // dispatch.
+    const isBoardDrag =
+      !!draggedPayload &&
+      dragged.parentId !== undefined &&
+      !!boardContext?.boardInternal.columns.has(dragged.parentId);
+    const foreignDrag = externalDrag && !isBoardDrag;
+
+    // Auto-scroll before the jitter gate: 0.11 did not wait for a 5px move.
+    if (foreignDrag && !autoScrollForeignDrags) {
+      scrollStateRef.current = AutoScrollDirection.None;
+      stopScroll();
+    } else {
+      updateAutoScroll(eventData);
+    }
+
     const displacement = computeFingerDisplacement(eventData);
     if (!jitterExceededRef.current) {
       if (displacement < FINGER_JITTER_THRESHOLD) {
@@ -683,11 +856,6 @@ export const SortableContainer = ({
 
     draxViewProps?.onMonitorDragOver?.(eventData);
 
-    const { dragged, monitorOffset } = eventData;
-    const draggedPayload = isSortableItemPayload(dragged.payload)
-      ? dragged.payload
-      : undefined;
-    const externalDrag = dragged.parentId !== id || !draggedPayload;
     const fromIndex = dragStartIndexRef.current ?? draggedPayload?.index ?? 0;
     const fromItem = externalDrag
       ? undefined
@@ -697,24 +865,37 @@ export const SortableContainer = ({
       setDraggedItem(itemCount);
     }
 
-    // A foreign drag (a DraxView, or an item from another list) must not
-    // auto-scroll this list or report position changes. The one exception is
-    // an item from another column of the same board: it may transfer here,
-    // so it still auto-scrolls. Checked from the drag itself, not from the
-    // board's transferState, which the board monitor may set later in the
-    // same dispatch.
-    const isBoardDrag =
-      !!draggedPayload &&
-      dragged.parentId !== undefined &&
-      !!boardContext?.boardInternal.columns.has(dragged.parentId);
-    if (externalDrag && !isBoardDrag) {
-      // A list that accepts foreign drops (onExternalDrop) still
-      // auto-scrolls, so any index is reachable. No slot tracking.
-      if (onExternalDrop) {
-        updateAutoScroll(eventData);
+    const contentPos = {
+      x: monitorOffset.x + scrollPositionJSRef.current.x,
+      y: monitorOffset.y + scrollPositionJSRef.current.y,
+    };
+
+    if (foreignDrag) {
+      // A list that accepts foreign drops opens a gap where the drop would
+      // land (the same index onExternalDrop gets). As in 0.11, only while one
+      // of its rows is the receiver, so a row that refuses the drag
+      // (receptive, dynamicReceptiveCallback) opens no gap. A 'touch' list
+      // indexes at the finger, as its drop does, so the gap is where the
+      // insert lands even for an off-centre grab. Drag-over events carry no
+      // dragTouchPosition, so the finger comes from the grab offset.
+      const finger =
+        draxViewProps?.collisionAlgorithm === 'touch'
+          ? fingerFromCentre(eventData)
+          : undefined;
+      const gapPos = finger
+        ? { x: contentPos.x + finger.x, y: contentPos.y + finger.y }
+        : contentPos;
+      const toIndex =
+        onExternalDrop && numColumns <= 1 && receiver?.parentId === id
+          ? getExternalDropIndex(gapPos)
+          : undefined;
+      const size = dragged.measurements
+        ? horizontal ? dragged.measurements.width : dragged.measurements.height
+        : undefined;
+      if (toIndex !== undefined && size !== undefined) {
+        openForeignGap(toIndex, size);
       } else {
-        scrollStateRef.current = AutoScrollDirection.None;
-        stopScroll();
+        closeForeignGap();
       }
       return;
     }
@@ -722,10 +903,6 @@ export const SortableContainer = ({
     // ── Position-based slot detection ──────────────────────────────────
     // Use the hover center's content position. Slot boundaries are based
     // on original layout positions (stable, never shift during drag).
-    const contentPos = {
-      x: monitorOffset.x + scrollPositionJSRef.current.x,
-      y: monitorOffset.y + scrollPositionJSRef.current.y,
-    };
     const targetSlot = getSlotFromPosition(contentPos);
 
     // Track drag position changes (log only on slot change to avoid per-frame noise)
@@ -787,9 +964,6 @@ export const SortableContainer = ({
         moveDraggedItem(targetSlot);
       }
     }
-
-    // Auto-scroll
-    updateAutoScroll(eventData);
   };
 
   const onMonitorDragExit = (eventData: DraxMonitorEventData) => {

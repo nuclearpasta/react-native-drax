@@ -786,11 +786,30 @@ use the `hover*Style` props).
   `DraxView` (or an item of a list outside the board) into a list at a given
   index, pass `onExternalDrop` to `DraxList` / `useSortableList`. It receives
   `SortableExternalDropEvent` (`{ toIndex, payload, dragged }`), where `toIndex`
-  is the insertion index (`0` to `data.length`). Insert the item yourself: the
-  library does not change `data` and items don't shift while the drag is over
-  the list. The dropped view snaps as described above; to place it, return a
-  snap target from `containerDraxViewProps.onMonitorDragDrop` (over a
-  receptive row) or `onMonitorDragEnd` (over nothing receptive).
+  is the insertion index (`0` to `data.length`). `toIndex` indexes the exact
+  array you pass as `data`, hidden (zero-size) rows included, so
+  `data.splice(toIndex, 0, item)` puts the item where the gap was. A hidden row
+  never takes a visual slot of its own. Insert the item yourself: the library
+  does not change `data`. While the drag is over one of the list's rows, the
+  rows from `toIndex` on slide aside to open a gap, as in 0.11 (lists only, not
+  grids). At release the dropped view snaps into the gap, as in 0.11, and the
+  rows slide back. Insert in `onExternalDrop` (it fires at release, before the
+  snap finishes); the sample below does that. Do not wait for snap end to
+  insert: the gap closes at release, so a late insert leaves the hover on top
+  of the row at `toIndex` until the item appears. `onExternalDrop` expects the
+  parent to keep echoing `onReorder` into `data` (same as internal reorders);
+  otherwise a pending committed order can put the gap and the splice on
+  different visual rows. In this foreign-gap case the list's gap target
+  overrides a snap return from the dragged view's `onDragDrop` or the row's
+  `onReceiveDragDrop` (`itemDraxViewProps`); those callbacks still fire, but
+  their return is ignored. `containerDraxViewProps.onMonitorDragDrop` still
+  wins if it returns a snap target. Over nothing receptive, return one from
+  `onMonitorDragEnd` instead.
+  A foreign drag never fires `onDragPositionChange` or shows the drop
+  indicator. It auto-scrolls the list, as 0.11 did, so any index is reachable.
+  To stop that on a list that only gives items away (a bank), set
+  `autoScrollForeignDrags={false}`. Board columns still react to items from
+  other columns of the same board.
 
   ```tsx
   // 0.11: onItemReorder with isExternalDrag: true
