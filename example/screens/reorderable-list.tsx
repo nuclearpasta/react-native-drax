@@ -266,6 +266,8 @@ const styles = StyleSheet.create({
   },
   presetBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 6,
     alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 6,
