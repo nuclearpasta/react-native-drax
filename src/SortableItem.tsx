@@ -313,13 +313,15 @@ const SortableItemInner = ({
               }
             }
           }
-          // A measurement that includes transforms (web, or measure() when
+          // A measurement that includes transforms (measure() when
           // transform-detected) includes the row's shift as
           // rendered, which can lag shiftsJSRef: mid-animation, or just after
           // a drop clears the shifts. Slot boundaries are fixed for a drag, so
           // keep the row's measurement while its list drags; otherwise
           // measure once more after the cleared shift has rendered.
-          const transformed = Platform.OS === 'web' || !!measurements?._transformDetected;
+          // Web is never transformed: react-native-web's measureLayout sums
+          // offsetTop/offsetLeft, which leave out CSS transforms.
+          const transformed = !!measurements?._transformDetected;
           const keep = transformed && dragStartIndexRef.current !== undefined
             && !!itemKey && itemMeasurements.current.has(itemKey);
           if (transformed && !keep) {
@@ -332,10 +334,10 @@ const SortableItemInner = ({
           }
           if (itemKey && measurements && !keep) {
             // Subtract Drax shift transforms when they're included in the
-            // measurement. On web: measureLayout always includes transforms.
-            // On native: measureLayout ignores transforms, UNLESS DraxView
-            // auto-detected transform-based positioning (LegendList) and
-            // switched to measure() — flagged via _transformDetected.
+            // measurement. measureLayout ignores transforms (native and web),
+            // UNLESS DraxView auto-detected transform-based positioning
+            // (LegendList) and switched to measure() — flagged via
+            // _transformDetected.
             let adjX = measurements.x;
             let adjY = measurements.y;
             if (transformed) {
