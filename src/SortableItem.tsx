@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { GestureResponderEvent, ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -171,14 +171,19 @@ const SortableItemInner = ({
   const viewIdSV = useSharedValue('');
   const viewIdRef = useRef('');
 
-  // The finger and this cell's layout rect (root-relative, as hit tests see
-  // them), read only when a touch follows a flush (onItemTouchStart). Native
-  // only: on web, hit tests and renders share the JS thread.
+  // A touch hit-tested on a frame that showed this cell where its item is not
+  // (see onItemTouchStart) must not drag it: not draggable until it ends.
+  const [pressBlocked, setPressBlocked] = useState(false);
+
+  // The finger, this cell's layout rect and its measurement origin
+  // (root-relative, as hit tests see them), read only when a touch follows a
+  // flush (onItemTouchStart). Native only: on web, hit tests and renders
+  // share the JS thread.
   const onTouchStart = (event: GestureResponderEvent) => {
     draxViewProps.onTouchStart?.(event);
     if (Platform.OS === 'web') return;
     const { pageX, pageY } = event.nativeEvent;
-    onItemTouchStart?.(index, () => {
+    const block = onItemTouchStart?.(index, () => {
       const entries = spatialIndexSV.value;
       const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
       const entry = entries[entryIndex];
@@ -188,8 +193,18 @@ const SortableItemInner = ({
       return {
         finger: { x: pageX - root.x, y: pageY - root.y },
         layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
+        origin: { x: pos.x - entry.x, y: pos.y - entry.y },
       };
     });
+    if (block) setPressBlocked(true);
+  };
+  const onTouchEnd = (event: GestureResponderEvent) => {
+    draxViewProps.onTouchEnd?.(event);
+    setPressBlocked(false);
+  };
+  const onTouchCancel = (event: GestureResponderEvent) => {
+    draxViewProps.onTouchCancel?.(event);
+    setPressBlocked(false);
   };
 
   /** A follow-up measure is pending (see onMeasure). */
@@ -244,7 +259,7 @@ const SortableItemInner = ({
         lockDragXPosition={lockToMainAxis && !horizontal}
         lockDragYPosition={lockToMainAxis && horizontal}
         scrollHorizontal={horizontal || undefined}
-        draggable={!fixed}
+        draggable={!fixed && !pressBlocked}
         accessibilityLabel={defaultA11yLabel}
         accessibilityHint={defaultA11yHint}
         accessibilityRole="adjustable"
@@ -258,6 +273,8 @@ const SortableItemInner = ({
           viewIdRef.current = reg?.id ?? '';
         }}
         onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchCancel}
         onDragStart={(event) => {
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.

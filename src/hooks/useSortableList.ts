@@ -775,41 +775,54 @@ export const useSortableList = <T,>(
    * outside its layout rect. Then undo the flush, so the cell shows the item
    * that was under the finger again, and keep it requested: setPressActive
    * holds it until the touch ends. The visual order is the same either way.
+   *
+   * The flush's Fabric commit can also land a frame before its shift clear:
+   * each cell then shows its new item at its new layout with the old item's
+   * shift. With rows of different sizes that puts a cell under the finger
+   * whose item was under it in neither tree (B pressed at the top, A lifted).
+   * Returns true for such a touch: the cell must not drag it.
    */
   const onItemTouchStart = (
     index: number,
-    getGeometry: () => { finger: Position; layout: Position & ViewDimensions } | undefined
-  ) => {
+    getGeometry: () => { finger: Position; layout: Position & ViewDimensions; origin: Position } | undefined
+  ): boolean => {
     const flushed = lastFlushRef.current;
-    if (!flushed) return;
+    if (!flushed) return false;
     lastFlushRef.current = undefined;
     if (dragActiveRef.current || pendingOrderRef.current.length > 0
-      || committedOrderRef.current.length > 0 || rawDataRef.current !== flushed.next) return;
+      || committedOrderRef.current.length > 0 || rawDataRef.current !== flushed.next) return false;
     const oldItem = flushed.prev[index];
     const newItem = flushed.next[index];
     const oldKey = oldItem !== undefined ? keyExtractor(oldItem, index) : undefined;
     const shift = oldKey !== undefined ? flushed.shifts[oldKey] : undefined;
-    if (!shift || (Math.abs(shift.x) < 1 && Math.abs(shift.y) < 1)) return;
+    if (!shift || (Math.abs(shift.x) < 1 && Math.abs(shift.y) < 1)) return false;
     const geometry = getGeometry();
-    if (!geometry) return;
-    const { finger, layout } = geometry;
-    // The old item's rect before the flush, relative to the cell's layout
-    // now. The cell is laid out where the new item was drawn before the
-    // flush (its layout + shift). Rows of different sizes move the cell's
-    // origin, so the old item's own shift alone is only right for equal
-    // rows (the fallback when either row is unmeasured).
+    if (!geometry) return false;
+    const { finger, origin } = geometry;
+    // Root-relative rects from the pre-flush measurements: the cell is laid
+    // out where the new item was drawn before the flush (its measurement +
+    // shift), and the old item was drawn at its measurement + shift. The
+    // cell's own spatial entry is its pre-flush layout until it re-measures.
+    // Rows of different sizes move the cell's origin, so the old item's own
+    // shift alone is only right for equal rows (the fallback when either row
+    // is unmeasured).
     const oldM = flushed.measurements.get(oldKey!);
     const newKey = newItem !== undefined ? keyExtractor(newItem, index) : undefined;
     const newM = newKey !== undefined ? flushed.measurements.get(newKey) : undefined;
     const newShift = (newKey !== undefined && flushed.shifts[newKey]) || { x: 0, y: 0 };
+    const layout = oldM && newM
+      ? { x: origin.x + newM.x + newShift.x, y: origin.y + newM.y + newShift.y,
+        width: newM.width, height: newM.height }
+      : geometry.layout;
     const old = oldM && newM
-      ? { x: oldM.x + shift.x - newM.x - newShift.x, y: oldM.y + shift.y - newM.y - newShift.y,
+      ? { x: origin.x + oldM.x + shift.x, y: origin.y + oldM.y + shift.y,
         width: oldM.width, height: oldM.height }
-      : { ...shift, width: layout.width, height: layout.height };
+      : { ...layout, x: layout.x + shift.x, y: layout.y + shift.y };
     const inside = (r: Position & ViewDimensions) =>
-      finger.x >= layout.x + r.x && finger.x <= layout.x + r.x + r.width
-      && finger.y >= layout.y + r.y && finger.y <= layout.y + r.y + r.height;
-    if (inside({ x: 0, y: 0, width: layout.width, height: layout.height }) || !inside(old)) return;
+      finger.x >= r.x && finger.x <= r.x + r.width && finger.y >= r.y && finger.y <= r.y + r.height;
+    if (inside(layout)) return false;
+    // Hit-tested on the frame the flush mounted, before its shift clear.
+    if (!inside(old)) return inside({ ...layout, x: layout.x + shift.x, y: layout.y + shift.y });
     committedOrderRef.current = flushed.order;
     committedKeyOrderRef.current = flushed.keys;
     committedShiftsRef.current = flushed.shifts;
@@ -822,6 +835,7 @@ export const useSortableList = <T,>(
       pendingShiftRestoreRef.current = true;
     }
     setStableData(flushed.prev);
+    return false;
   };
 
   const setPressActive = (active: boolean) => {

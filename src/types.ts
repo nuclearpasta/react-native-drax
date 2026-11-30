@@ -894,12 +894,14 @@ export interface SortableListInternal<T> {
    *  false when the last touch that began in the list ends. A touch down blocks the deferred flush. */
   setPressActive: (active: boolean) => void;
   /** SortableItem reports a touch start on cell `index`; `getGeometry` gives
-   *  the finger and the cell's layout rect (root-relative). Undoes a flush
-   *  the touch was hit-tested before. */
+   *  the finger, the cell's layout rect and the origin its measurements are
+   *  relative to (root-relative). Undoes a flush the touch was hit-tested
+   *  before; returns true when the cell must not drag this touch (hit-tested
+   *  on the frame the flush mounted, before its shift clear). */
   onItemTouchStart: (
     index: number,
-    getGeometry: () => { finger: Position; layout: Position & ViewDimensions } | undefined
-  ) => void;
+    getGeometry: () => { finger: Position; layout: Position & ViewDimensions; origin: Position } | undefined
+  ) => boolean;
   /** Current display index of the dragged item (updated during live reorder) */
   draggedDisplayIndexRef: RefObject<number | undefined>;
   /** Original display index where the drag started */

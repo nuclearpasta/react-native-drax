@@ -371,6 +371,44 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
   });
 
+  // /reorderable-list (touch13, 2/22 at gap 0.50-0.55): rows of different
+  // heights, A dropped two slots down, then a press on B at the top lifted A.
+  // The flush's Fabric commit can mount a frame before its shift clear runs,
+  // so each cell shows its new item at its new layout with the old item's
+  // shift: cell2 (A, laid out at 110) still carries C's -80 and covers 30-110.
+  // The touch begins on cell2 there; neither A (cell2 now) nor C (cell2
+  // before) was under the finger, so the press must not drag cell2.
+  it('a touch hit-tested on the frame the flush mounted does not drag a row it missed', () => {
+    const heights: Record<string, number> = { A: 80, B: 50, C: 60, D: 80, E: 50 };
+    const tops = (keys: string[]) => keys.map((_k, i) => keys.slice(0, i).reduce((y, k) => y + heights[k]!, 0));
+    setup();
+    const y = tops(KEYS);
+    mockCtx.spatialIndexSV.value = [
+      entry('list', -1, 0, 0, 100, 320, true),
+      ...KEYS.map((k, i) => entry(`cell${i}`, 0, 0, y[i]!, 100, heights[k]!)),
+    ];
+    act(() => KEYS.forEach((k, i) => mockDraxProps.get(`cell${i}`)!.onMeasure!({ x: 0, y: y[i], width: 100, height: heights[k] } as never)));
+    act(() => mockDraxProps.get('list')!.onMeasure!({ x: 0, y: 0, width: 100, height: 320 } as never));
+    settle();
+    start('cell0', { x: 50, y: 60 });
+    move({ x: 50, y: 60 }, 'cell0');
+    move({ x: 50, y: 115 }, 'cell1');
+    move({ x: 50, y: 170 }, 'cell2');
+    releaseAt('cell0');
+    finishSnap();
+    expect(sortable.data).toEqual(MOVED);
+    // The rows have not re-measured yet (spatial index still pre-flush).
+    // Finger on B (0-50), inside cell2's mounted-frame rect (30-110), outside
+    // C's pre-flush rect (50-110) and cell2's layout (110-190).
+    touchCell('cell2', { x: 50, y: 40 });
+    expect(sortable.data).toEqual(MOVED);
+    expect(mockDraxProps.get('cell2')!.draggable).toBe(false);
+    expect(mockDraxProps.get('cell0')!.draggable).not.toBe(false);
+    act(() => mockDraxProps.get('cell2')!.onTouchEnd?.({ nativeEvent: {} } as never));
+    touch('onTouchEnd', 0);
+    expect(mockDraxProps.get('cell2')!.draggable).not.toBe(false);
+  });
+
   it('a tap that undid the flush lets it apply when it ends', () => {
     setup();
     dragADownTwoAndRelease();
