@@ -31,6 +31,10 @@ export interface DraxPanGestureConfig {
    *  Prevents accidental drags when the user is trying to scroll. */
   failOffsetX?: number | [number, number];
   failOffsetY?: number | [number, number];
+  /** Called when the gesture begins (touch down on the view, before any
+   *  activation). Event x/y are relative to the view as drawn on the frame
+   *  Gesture Handler hit-tested. */
+  onBegin?: (event: DraxPanEvent) => void;
   onActivate: (event: DraxPanEvent) => void;
   onUpdate: (event: DraxPanEvent) => void;
   /** Called when an active gesture ends. `didSucceed` is false when the

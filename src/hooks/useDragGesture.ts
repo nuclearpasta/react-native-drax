@@ -5,7 +5,7 @@ import { runOnJS, runOnUI } from 'react-native-worklets';
 
 import { useDraxPanGesture } from '../compat';
 import { computeAbsolutePositionWorklet, computeGrabOffsetWorklet, hitTestWorklet } from '../math';
-import type { Position } from '../types';
+import type { DraxGestureBeginEvent, Position } from '../types';
 import { useDraxInternalContext } from './useDraxContext';
 
 /**
@@ -27,7 +27,8 @@ export const useDragGesture = (
   dragBoundsSV?: SharedValue<{ x: number; y: number; width: number; height: number } | null>,
   dragActivationFailOffset?: number,
   scrollHorizontal?: boolean,
-  handleOffsetSV?: SharedValue<Position>
+  handleOffsetSV?: SharedValue<Position>,
+  onGestureBegin?: (event: DraxGestureBeginEvent) => void
 ) => {
   const {
     draggedIdSV,
@@ -102,6 +103,21 @@ export const useDragGesture = (
     touchAction,
     failOffsetX: failOffset,
     failOffsetY: failOffset,
+    // Gesture Handler's own hit test: event.x/y place the view as drawn on the
+    // frame it hit-tested, which can differ from RN's touch target (#378).
+    onBegin: onGestureBegin
+      ? (event) => {
+        'worklet';
+        const rootOffset = rootOffsetSV.value;
+        runOnJS(onGestureBegin)({
+          finger: { x: event.absoluteX - rootOffset.x, y: event.absoluteY - rootOffset.y },
+          grabOffset: computeGrabOffsetWorklet(
+            { x: event.x, y: event.y },
+            handleOffsetSV ? handleOffsetSV.value : { x: 0, y: 0 }
+          ),
+        });
+      }
+      : undefined,
     onActivate: (event) => {
       'worklet';
 

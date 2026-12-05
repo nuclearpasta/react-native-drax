@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { GestureResponderEvent, ViewStyle } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
@@ -21,6 +21,7 @@ import { SortableItemContext } from './SortableItemContext';
 import type { ResolvedAnimationConfig } from './params';
 import { resolveAnimationConfig } from './params';
 import type {
+  DraxGestureBeginEvent,
   DraxViewMeasurementHandler,
   DraxViewProps,
   Position,
@@ -149,7 +150,7 @@ const SortableItemInner = ({
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
-  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV, rootOffsetSV } = useDraxContext();
+  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV } = useDraxContext();
 
   const originalIndex = originalIndexes[index] ?? index;
   const item = rawData[originalIndex];
@@ -172,39 +173,29 @@ const SortableItemInner = ({
   const viewIdRef = useRef('');
 
   // A touch hit-tested on a frame that showed this cell where its item is not
-  // (see onItemTouchStart) must not drag it: not draggable until it ends.
+  // (see onItemTouchStart) must not drag it: not draggable until the list's
+  // last touch ends.
   const [pressBlocked, setPressBlocked] = useState(false);
 
-  // The finger, this cell's layout rect and its measurement origin
-  // (root-relative, as hit tests see them), read only when a touch follows a
-  // flush (onItemTouchStart). Native only: on web, hit tests and renders
-  // share the JS thread.
-  const onTouchStart = (event: GestureResponderEvent) => {
-    draxViewProps.onTouchStart?.(event);
-    if (Platform.OS === 'web') return;
-    const { pageX, pageY } = event.nativeEvent;
+  // Where this cell was drawn on the frame Gesture Handler hit-tested (the
+  // finger minus its offset in the view), its layout rect and its measurement
+  // origin (root-relative), read only when a touch follows a flush
+  // (onItemTouchStart). Native only: on web, hit tests and renders share the
+  // JS thread.
+  const onGestureBegin = Platform.OS === 'web' ? undefined : (event: DraxGestureBeginEvent) => {
     const block = onItemTouchStart?.(index, () => {
       const entries = spatialIndexSV.value;
       const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
       const entry = entries[entryIndex];
       if (!entry) return undefined;
       const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
-      const root = rootOffsetSV.value;
       return {
-        finger: { x: pageX - root.x, y: pageY - root.y },
+        drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
         layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
         origin: { x: pos.x - entry.x, y: pos.y - entry.y },
       };
-    });
+    }, () => setPressBlocked(false));
     if (block) setPressBlocked(true);
-  };
-  const onTouchEnd = (event: GestureResponderEvent) => {
-    draxViewProps.onTouchEnd?.(event);
-    setPressBlocked(false);
-  };
-  const onTouchCancel = (event: GestureResponderEvent) => {
-    draxViewProps.onTouchCancel?.(event);
-    setPressBlocked(false);
   };
 
   /** A follow-up measure is pending (see onMeasure). */
@@ -272,9 +263,7 @@ const SortableItemInner = ({
           viewIdSV.value = reg?.id ?? '';
           viewIdRef.current = reg?.id ?? '';
         }}
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchCancel}
+        onGestureBegin={onGestureBegin}
         onDragStart={(event) => {
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.

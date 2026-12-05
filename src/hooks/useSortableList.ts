@@ -151,6 +151,8 @@ export const useSortableList = <T,>(
   const dragActiveRef = useRef(false);
   /** A touch is down in the list (it may become a drag after the long press). */
   const pressActiveRef = useRef(false);
+  /** Unblocks cells that onItemTouchStart blocked, when the press ends. */
+  const pressBlockReleasesRef = useRef<(() => void)[]>([]);
   /**
    * Pending reorder during drag. Tracks the desired display order
    * as indices into rawData. Updated by moveDraggedItem (ref, not state).
@@ -757,9 +759,10 @@ export const useSortableList = <T,>(
     committedShiftsRef.current = {};
     pendingShiftFlushRef.current = true;
     setStableData(currentRawData);
-    // Shift clearing happens in the useLayoutEffect below — NOT here.
-    // This ensures it's queued during the same React commit as the
-    // Fabric update, so both land on the same UI frame.
+    // Shift clearing is queued from the useLayoutEffect below, in the
+    // commit that renders the flush. That does not make them atomic on
+    // screen: on Android the Fabric mount can show a frame before the clear
+    // (each cell's new item with the old item's shift), see onItemTouchStart.
   };
 
   const flushVisualOrder = () => {
@@ -771,21 +774,27 @@ export const useSortableList = <T,>(
    * A touch that reaches JS after a flush may have been hit-tested before the
    * flush rendered natively: it began on index-keyed cell `index` while that
    * cell still showed its old item at its permanent shift, and the long press
-   * would then drag the cell's new item (pressed B, dragged C). The touched
-   * cell tells which: the finger is inside the cell's old shifted rect and
-   * outside its layout rect. Then undo the flush, so the cell shows the item
-   * that was under the finger again, and keep it requested: setPressActive
-   * holds it until the touch ends. The visual order is the same either way.
+   * would then drag the cell's new item (pressed B, dragged C). Where the cell
+   * was drawn on the frame Gesture Handler hit-tested tells which frame that
+   * was. At its layout: the flush had rendered, keep it. At the old item's
+   * pre-flush rect: undo the flush, so the cell shows the item that was under
+   * the finger again, and keep it requested: setPressActive holds it until
+   * the touch ends. The visual order is the same either way.
    *
    * The flush's Fabric commit can also land a frame before its shift clear:
    * each cell then shows its new item at its new layout with the old item's
    * shift. With rows of different sizes that puts a cell under the finger
    * whose item was under it in neither tree (B pressed at the top, A lifted).
-   * Returns true for such a touch: the cell must not drag it.
+   * Returns true for a cell drawn there: it must not drag this touch.
+   *
+   * Driven by Gesture Handler's begin, not RN's touch start: the long press
+   * lifts the cell Gesture Handler picked, and on the frame between the mount
+   * and the clear RN's responder can be another cell (#378, Android).
    */
   const onItemTouchStart = (
     index: number,
-    getGeometry: () => { finger: Position; layout: Position & ViewDimensions; origin: Position } | undefined
+    getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
+    unblock: () => void
   ): boolean => {
     const flushed = lastFlushRef.current;
     if (!flushed) return false;
@@ -799,10 +808,10 @@ export const useSortableList = <T,>(
     if (!shift || (Math.abs(shift.x) < 1 && Math.abs(shift.y) < 1)) return false;
     const geometry = getGeometry();
     if (!geometry) return false;
-    const { finger, origin } = geometry;
-    // Root-relative rects from the pre-flush measurements: the cell is laid
-    // out where the new item was drawn before the flush (its measurement +
-    // shift), and the old item was drawn at its measurement + shift. The
+    const { drawn, origin } = geometry;
+    // Root-relative positions from the pre-flush measurements: the cell is
+    // laid out where the new item was drawn before the flush (its measurement
+    // + shift), and the old item was drawn at its measurement + shift. The
     // cell's own spatial entry is its pre-flush layout until it re-measures.
     // Rows of different sizes move the cell's origin, so the old item's own
     // shift alone is only right for equal rows (the fallback when either row
@@ -812,23 +821,28 @@ export const useSortableList = <T,>(
     const newM = newKey !== undefined ? flushed.measurements.get(newKey) : undefined;
     const newShift = (newKey !== undefined && flushed.shifts[newKey]) || { x: 0, y: 0 };
     const layout = oldM && newM
-      ? { x: origin.x + newM.x + newShift.x, y: origin.y + newM.y + newShift.y,
-        width: newM.width, height: newM.height }
+      ? { x: origin.x + newM.x + newShift.x, y: origin.y + newM.y + newShift.y }
       : geometry.layout;
     const old = oldM && newM
-      ? { x: origin.x + oldM.x + shift.x, y: origin.y + oldM.y + shift.y,
-        width: oldM.width, height: oldM.height }
-      : { ...layout, x: layout.x + shift.x, y: layout.y + shift.y };
-    const inside = (r: Position & ViewDimensions) =>
-      finger.x >= r.x && finger.x <= r.x + r.width && finger.y >= r.y && finger.y <= r.y + r.height;
-    if (inside(layout)) return false;
-    // Hit-tested on the frame the flush mounted, before its shift clear.
-    if (!inside(old)) return inside({ ...layout, x: layout.x + shift.x, y: layout.y + shift.y });
+      ? { x: origin.x + oldM.x + shift.x, y: origin.y + oldM.y + shift.y }
+      : { x: layout.x + shift.x, y: layout.y + shift.y };
+    // The frame mounted before the clear: the new layout, the old shift.
+    // Equal rows: the same as `old`, and the undo shows the same item there.
+    const mounted = { x: layout.x + shift.x, y: layout.y + shift.y };
+    const dist = (p: Position) => Math.abs(drawn.x - p.x) + Math.abs(drawn.y - p.y);
+    if (dist(layout) <= Math.min(dist(old), dist(mounted))) return false;
+    if (dist(mounted) < dist(old)) {
+      pressBlockReleasesRef.current.push(unblock);
+      return true;
+    }
     committedOrderRef.current = flushed.order;
     committedKeyOrderRef.current = flushed.keys;
     committedShiftsRef.current = flushed.shifts;
     flushRequestedRef.current = true;
     shiftsJSRef.current = flushed.shifts;
+    // Gesture Handler's begin reaches JS before RN's touch start (the
+    // container's setPressActive): hold the flush from here.
+    pressActiveRef.current = true;
     if (pendingShiftFlushRef.current) {
       // Not rendered yet: the shifts were never cleared.
       pendingShiftFlushRef.current = false;
@@ -841,16 +855,21 @@ export const useSortableList = <T,>(
 
   const setPressActive = (active: boolean) => {
     pressActiveRef.current = active;
+    if (!active) {
+      const releases = pressBlockReleasesRef.current;
+      pressBlockReleasesRef.current = [];
+      for (const release of releases) release();
+    }
     // A frame later: when the press became a drag, its handleDragStart
     // (dragActiveRef) may reach JS after the touch cancel.
     if (!active) requestAnimationFrame(flushIfReady);
   };
 
-  // When flushVisualOrder updates stableData, clear shifts during the
-  // same commit phase. The runOnUI worklet and the Fabric commit are
-  // both queued from this useLayoutEffect — processed on the same
-  // UI frame, so items transition from permanent-shift positions to
-  // new FlatList positions atomically. No blink.
+  // When flushVisualOrder updates stableData, clear shifts from the same
+  // commit phase. The runOnUI worklet and the Fabric commit are both queued
+  // from this useLayoutEffect, but they are not atomic on screen: on Android
+  // the mount can show one frame with each cell's new item at the old
+  // item's shift before the clear lands (a visible blink, #378).
   useLayoutEffect(() => {
     if (pendingShiftFlushRef.current) {
       pendingShiftFlushRef.current = false;

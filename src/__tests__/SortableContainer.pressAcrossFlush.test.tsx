@@ -209,6 +209,12 @@ const touchCell = (cell: string, pos: { x: number; y: number }) => {
   });
   settle();
 };
+// Gesture Handler's begin on a cell: its own hit test, on the frame it saw.
+// `localY` is the finger's offset from the cell's top as drawn on that frame.
+const ghBegin = (cell: string, pos: { x: number; y: number }, localY: number) => {
+  act(() => mockDraxProps.get(cell)!.onGestureBegin?.({ finger: pos, grabOffset: { x: pos.x, y: localY } }));
+  settle();
+};
 const releaseAt = (id: string) => {
   mockCtx.dragPhaseSV.value = 'releasing';
   act(() => mockCtx.handleDragEnd(id, receiver, false, ['list']));
@@ -292,6 +298,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(mockDraxProps.get('cell1')!.children).toBe('C');
 
     touchCell('cell1', slot(0));
+    ghBegin('cell1', slot(0), 40); // cell1 drawn at -ROW + ROW = 0
     mockCtx.dragPhaseSV.value = 'idle';
     start('cell1', slot(0));
     move(slot(0), 'cell1');
@@ -324,6 +331,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
       expect(mockDraxProps.get('cell1')!.children).toBe('B'); // not rendered yet
       mockDraxProps.get('cell1')!.onTouchStart?.(event);
       mockDraxProps.get('list')!.onTouchStart!(event);
+      mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 } });
     });
     settle();
     expect(sortable.data).toEqual(KEYS);
@@ -365,6 +373,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     // B was drawn at 0-50 (layout 100 + shift -100); the touch began on cell1
     // at y 35, out of the 30 px auto-scroll band (it scrolls before the jitter gate).
     touchCell('cell1', { x: 50, y: 35 });
+    ghBegin('cell1', { x: 50, y: 35 }, 35);
     expect(sortable.data).toEqual(KEYS);
     mockCtx.dragPhaseSV.value = 'idle';
     start('cell1', { x: 50, y: 35 });
@@ -402,6 +411,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     // Finger on B (0-50), inside cell2's mounted-frame rect (30-110), outside
     // C's pre-flush rect (50-110) and cell2's layout (110-190).
     touchCell('cell2', { x: 50, y: 40 });
+    ghBegin('cell2', { x: 50, y: 40 }, 10); // cell2 drawn at 110 - 80 = 30
     expect(sortable.data).toEqual(MOVED);
     expect(mockDraxProps.get('cell2')!.draggable).toBe(false);
     expect(mockDraxProps.get('cell0')!.draggable).not.toBe(false);
@@ -410,11 +420,31 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(mockDraxProps.get('cell2')!.draggable).not.toBe(false);
   });
 
+  // Android (#378, 3/67 at gap 0.50 s): the flush mounts a frame before its
+  // shift clear. A touch-down on the flip between them was hit-tested by RN on
+  // the mount-only frame (cell1 still shifted up over slot 0) and by Gesture
+  // Handler on the cleared frame (cell0 at its layout). The undo followed RN's
+  // cell1, which put A back into cell0, and the long press lifted cell0 (A).
+  it('a touch whose responder is the shifted cell but whose gesture began on the cleared cell drags the row under the finger', () => {
+    setup();
+    dragADownTwoAndRelease();
+    finishSnap(); // cell0 = B, cell1 = C, shifts cleared
+    expect(sortable.data).toEqual(MOVED);
+    touchCell('cell1', slot(0)); // RN target from the mount-only frame
+    ghBegin('cell0', slot(0), 40); // drawn at its layout (0)
+    mockCtx.dragPhaseSV.value = 'idle';
+    start('cell0', slot(0));
+    move(slot(0), 'cell0');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    expect(sortable.data).toEqual(MOVED);
+  });
+
   it('a tap that undid the flush lets it apply when it ends', () => {
     setup();
     dragADownTwoAndRelease();
     finishSnap();
     touchCell('cell1', slot(0));
+    ghBegin('cell1', slot(0), 40);
     // The flush is undone: cell1 shows B again, at its permanent shift.
     expect(sortable.data).toEqual(KEYS);
     expect(mockDraxProps.get('cell1')!.children).toBe('B');
