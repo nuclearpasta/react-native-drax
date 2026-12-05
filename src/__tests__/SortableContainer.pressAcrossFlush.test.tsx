@@ -239,6 +239,22 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(sortable.data).toEqual(KEYS);
   });
 
+  // Android (#378 fix sweep, r63 at +11 ms): Gesture Handler's begin reaches
+  // JS ~10 ms before RN's touch start. A flush (finalizeDrag's rAF) landing
+  // between them rendered C into cell1, the cell the press began on.
+  it('a gesture begin before the flush holds it until RN\'s touch start arrives', () => {
+    setup();
+    dragADownTwoAndRelease();
+    ghBegin('cell1', slot(0), 40); // cell1 (B) drawn shifted up over slot 0
+    finishSnap();
+    touchCell('cell1', slot(0));
+    expect(sortable.data).toEqual(KEYS);
+    mockCtx.dragPhaseSV.value = 'idle';
+    start('cell1', slot(0));
+    move(slot(0), 'cell1');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+  });
+
   it('applies the flush when the touch ends without a drag', () => {
     setup();
     dragADownTwoAndRelease();

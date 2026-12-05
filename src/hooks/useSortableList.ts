@@ -796,6 +796,10 @@ export const useSortableList = <T,>(
     getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
     unblock: () => void
   ): boolean => {
+    // A press is down. Gesture Handler's begin reaches JS before RN's touch
+    // start (the container's setPressActive): hold the flush from here, or a
+    // flush landing between them renders another item in this cell.
+    pressActiveRef.current = true;
     const flushed = lastFlushRef.current;
     if (!flushed) return false;
     lastFlushRef.current = undefined;
@@ -840,9 +844,6 @@ export const useSortableList = <T,>(
     committedShiftsRef.current = flushed.shifts;
     flushRequestedRef.current = true;
     shiftsJSRef.current = flushed.shifts;
-    // Gesture Handler's begin reaches JS before RN's touch start (the
-    // container's setPressActive): hold the flush from here.
-    pressActiveRef.current = true;
     if (pendingShiftFlushRef.current) {
       // Not rendered yet: the shifts were never cleared.
       pendingShiftFlushRef.current = false;
