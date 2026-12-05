@@ -43,6 +43,7 @@ function useDraxPanGestureV3(config: DraxPanGestureConfig): DraxPanGesture {
       onFinalize(event, resolveDidSucceed(event, success));
     },
   };
+  if (config.onBegin !== undefined) panConfig.onBegin = config.onBegin;
   if (config.failOffsetX !== undefined) panConfig.failOffsetX = config.failOffsetX;
   if (config.failOffsetY !== undefined) panConfig.failOffsetY = config.failOffsetY;
   return rngh.usePanGesture(panConfig);
@@ -66,6 +67,13 @@ function useDraxPanGestureV2(config: DraxPanGestureConfig): DraxPanGesture {
       .shouldCancelWhenOutside(config.shouldCancelWhenOutside);
     if (config.failOffsetX !== undefined) g = g.failOffsetX(config.failOffsetX);
     if (config.failOffsetY !== undefined) g = g.failOffsetY(config.failOffsetY);
+    const onBegin = config.onBegin;
+    if (onBegin !== undefined) {
+      g = g.onBegin((event: DraxPanEvent) => {
+        'worklet';
+        onBegin(event);
+      });
+    }
     return g
       .onStart((event: DraxPanEvent) => {
         'worklet';

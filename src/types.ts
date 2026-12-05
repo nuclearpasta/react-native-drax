@@ -327,6 +327,15 @@ export interface DraxViewRenderHoverContent {
 
 // ─── View Props ────────────────────────────────────────────────────────────
 
+/** Used internally - a gesture began on a draggable DraxView. */
+export interface DraxGestureBeginEvent {
+  /** The finger, root-relative. */
+  finger: Position;
+  /** The finger relative to the view's top-left, as drawn on the frame
+   *  Gesture Handler hit-tested (includes transforms). */
+  grabOffset: Position;
+}
+
 /** Props for a DraxView */
 export interface DraxViewProps
   extends Omit<ViewProps, 'style'>, DraxViewStyleProps {
@@ -361,6 +370,10 @@ export interface DraxViewProps
    *  Without this, items in horizontal lists default to `pan-y` which
    *  blocks horizontal scrolling on touch devices. */
   scrollHorizontal?: boolean;
+
+  /** Used internally (SortableItem, native) - Gesture Handler began a
+   *  gesture on this view (touch down, before the long press). */
+  onGestureBegin?: (event: DraxGestureBeginEvent) => void;
 
   // ─── Callback props (formerly in DraxProtocol) ─────────────────────
 
@@ -898,6 +911,21 @@ export interface SortableListInternal<T> {
   /** True while a drag of one of this list's items is active (item
    *  onDragStart → finalizeDrag). Blocks the deferred flush. */
   dragActiveRef: RefObject<boolean>;
+  /** SortableContainer reports touches in the list: true on touch start,
+   *  false when the last touch that began in the list ends. A touch down blocks the deferred flush. */
+  setPressActive: (active: boolean) => void;
+  /** SortableItem reports a gesture begin on cell `index` (Gesture Handler's
+   *  hit test, native only); `getGeometry` gives where the cell was drawn on
+   *  the frame that hit test saw, the cell's layout rect and the origin its
+   *  measurements are relative to (root-relative). Undoes a flush the touch
+   *  was hit-tested before; returns true when the cell must not drag this
+   *  touch (hit-tested on the frame the flush mounted, before its shift
+   *  clear). `unblock` then runs when the list's last touch ends. */
+  onItemTouchStart: (
+    index: number,
+    getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
+    unblock: () => void
+  ) => boolean;
   /** Current display index of the dragged item (updated during live reorder) */
   draggedDisplayIndexRef: RefObject<number | undefined>;
   /** Original display index where the drag started */

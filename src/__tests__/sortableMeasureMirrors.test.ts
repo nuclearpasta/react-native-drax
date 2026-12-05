@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
+import { Platform } from 'react-native';
 
 import { useSortableList } from '../hooks/useSortableList';
 import type { SortableItemProps } from '../SortableItem';
@@ -140,5 +141,42 @@ describe('SortableItem onMeasure reads JS-side state synchronously (#249)', () =
 
     expect(internal.getPhantomSnapTarget()).toEqual({ x: 10, y: 20 - 200 });
     expect(mockState.jsReads).toBe(0);
+  });
+});
+
+// react-native-web's measureLayout sums offsetTop/offsetLeft, which leave out
+// CSS transforms: a web row measures at its layout position whatever its
+// shift. Subtracting the shift stored each row off by its permanent shift, so
+// a drag started before the post-drop flush (#378 defers it while a touch is
+// down) computed its slots from wrong rows: the drop landed a few slots short
+// and the shifts it committed could move rows off screen (blank list).
+describe('SortableItem onMeasure on web', () => {
+  let sortable: SortableListHandle<string>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.replaceProperty(Platform, 'OS', 'web');
+    mockUiQueue.length = 0;
+    sortable = useSortableList({ data: ['A', 'B'], keyExtractor: (s) => s, onReorder: () => {} });
+    // A previous drag left permanent shifts (A and B swapped), applied on UI.
+    sortable._internal.committedShiftsRef.current = { A: { x: 0, y: 40 }, B: { x: 0, y: -40 } };
+    sortable._internal.cancelDrag();
+    flushUI();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('keeps the layout position of a shifted row', () => {
+    // measureLayout on web: layout positions, the shifts are not included.
+    getOnMeasure(sortable, 0)({ x: 0, y: 0, width: 50, height: 40, _transformDetected: 0 });
+    getOnMeasure(sortable, 1)({ x: 0, y: 40, width: 50, height: 40, _transformDetected: 0 });
+
+    const m = sortable._internal.itemMeasurements.current;
+    expect(m.get('A')?.y).toBe(0);
+    expect(m.get('B')?.y).toBe(40);
   });
 });
