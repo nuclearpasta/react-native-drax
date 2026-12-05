@@ -455,6 +455,43 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(sortable.data).toEqual(MOVED);
   });
 
+  // Web (#378 review, /reorderable-list): a press during the snap holds the
+  // flush, so the next drag runs on the unflushed data with permanent shifts.
+  // Its slots must be the rows as drawn (B 0-50, C 50-110), not stableData's
+  // layout (A 0-80): over C at y 75 the drag stayed in slot 0 and dropped
+  // without a reorder.
+  it('a drag while the press holds the flush uses the rows as drawn (variable heights)', () => {
+    const heights: Record<string, number> = { A: 80, B: 50, C: 60, D: 70, E: 60 };
+    const { onReorder } = setup();
+    let y = 0;
+    const tops = KEYS.map((k) => { const t = y; y += heights[k]!; return t; });
+    mockCtx.spatialIndexSV.value = [
+      entry('list', -1, 0, 0, 100, 320, true),
+      ...KEYS.map((k, i) => entry(`cell${i}`, 0, 0, tops[i]!, 100, heights[k]!)),
+    ];
+    act(() => KEYS.forEach((k, i) => mockDraxProps.get(`cell${i}`)!.onMeasure!({ x: 0, y: tops[i], width: 100, height: heights[k] } as never)));
+    act(() => mockDraxProps.get('list')!.onMeasure!({ x: 0, y: 0, width: 100, height: 320 } as never));
+    settle();
+    start('cell0', { x: 50, y: 60 });
+    move({ x: 50, y: 60 }, 'cell0');
+    move({ x: 50, y: 115 }, 'cell1');
+    move({ x: 50, y: 170 }, 'cell2');
+    releaseAt('cell0');
+    touch('onTouchStart', 1); // web: RN touch only, no gesture begin
+    finishSnap();
+    expect(sortable.data).toEqual(KEYS); // the flush is held
+    mockCtx.dragPhaseSV.value = 'idle';
+    start('cell1', { x: 50, y: 35 });
+    move({ x: 50, y: 35 }, 'cell1');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    move({ x: 50, y: 75 }, 'cell2'); // over C, drawn at 50-110
+    releaseAt('cell1');
+    expect(onReorder).toHaveBeenLastCalledWith(expect.objectContaining({ data: ['C', 'B', 'A', 'D', 'E'] }));
+    finishSnap();
+    touch('onTouchEnd', 0);
+    expect(sortable.data).toEqual(['C', 'B', 'A', 'D', 'E']);
+  });
+
   it('a tap that undid the flush lets it apply when it ends', () => {
     setup();
     dragADownTwoAndRelease();

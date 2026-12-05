@@ -1061,7 +1061,19 @@ export const useSortableList = <T,>(
     // move changes boundaries → same position maps to new slot → another
     // move → boundaries shift again → gap keeps running from the finger.
     // Original layout positions are fixed throughout the drag.
-    const measurements = originalIndexes.map((origIdx) => getMeasForOrigIdx(origIdx));
+    // A list whose committed order is not flushed yet (a press holds the
+    // flush, or an uncontrolled parent) draws that order at its permanent
+    // shifts: its slots are those rows as drawn, so rows of different sizes
+    // keep their own boundaries. The committed order is fixed during a drag.
+    const committed = numColumns <= 1 ? committedOrderRef.current : [];
+    const measurements = committed.length === originalIndexes.length
+      ? committed.map((origIdx) => {
+        const meas = getMeasForOrigIdx(origIdx);
+        const item = stableData[origIdx];
+        const shift = item !== undefined ? committedShiftsRef.current[keyExtractor(item, origIdx)] : undefined;
+        return meas && shift ? { ...meas, x: meas.x + shift.x, y: meas.y + shift.y } : meas;
+      })
+      : originalIndexes.map((origIdx) => getMeasForOrigIdx(origIdx));
     const missingIdx = measurements.findIndex((m) => !m);
     if (missingIdx >= 0) {
       if (numColumns > 1) return draggedDisplayIndexRef.current ?? 0;
