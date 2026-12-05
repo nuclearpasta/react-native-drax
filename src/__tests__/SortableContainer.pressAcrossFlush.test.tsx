@@ -290,6 +290,20 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(sortable.data).toEqual(MOVED);
   });
 
+  // Bugbot (#378): a touch whose end never reached the list (a responder
+  // steal) must not hold the flush forever. The next lone touch resets it.
+  it('a touch end the list missed does not hold the flush past the next touch', () => {
+    setup();
+    dragADownTwoAndRelease();
+    touch('onTouchStart', 1, 0); // its end is lost
+    finishSnap();
+    expect(sortable.data).toEqual(KEYS);
+    touch('onTouchStart', 1, 1); // the only touch on screen
+    touch('onTouchEnd', 0, 1);
+    settle();
+    expect(sortable.data).toEqual(MOVED);
+  });
+
   it('a touch after the flush drags the row now in that cell', () => {
     setup();
     dragADownTwoAndRelease();

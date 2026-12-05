@@ -1016,7 +1016,12 @@ export const SortableContainer = ({
   const listTouchesRef = useRef(new Set<number>());
   const onTouchStart = (event: GestureResponderEvent) => {
     draxViewProps?.onTouchStart?.(event);
-    for (const t of event.nativeEvent.changedTouches) listTouchesRef.current.add(t.identifier);
+    // The only touch on screen: a new sequence, so no earlier touch is still
+    // down. Drops an identifier whose end never reached the list (a responder
+    // steal can eat it), which would otherwise hold the flush forever.
+    const { touches, changedTouches } = event.nativeEvent;
+    if (touches.length <= changedTouches.length) listTouchesRef.current.clear();
+    for (const t of changedTouches) listTouchesRef.current.add(t.identifier);
     sortable._internal.setPressActive(true);
   };
   const endTouches = (event: GestureResponderEvent) => {
