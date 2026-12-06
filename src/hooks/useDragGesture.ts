@@ -1,9 +1,11 @@
+import { useMemo } from 'react';
 import { Platform } from 'react-native';
 import { measure } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { runOnJS, runOnUI } from 'react-native-worklets';
 
 import { useDraxPanGesture } from '../compat';
+import type { DraxPanGestureConfig } from '../compat';
 import { computeAbsolutePositionWorklet, computeGrabOffsetWorklet, hitTestWorklet } from '../math';
 import type { DraxGestureBeginEvent, Position } from '../types';
 import { useDraxInternalContext } from './useDraxContext';
@@ -72,37 +74,41 @@ export const useDragGesture = (
     ? [-dragActivationFailOffset, dragActivationFailOffset] as [number, number]
     : undefined;
 
-  const continuousHop = (...args: Parameters<typeof handleReceiverChange>) => {
-    handleReceiverChange(...args);
-    runOnUI(endContinuousHop)();
-  };
-  // Ends a continuous hop on the UI thread: resend the latest state once if
-  // updates were skipped while it was in flight, else allow the next hop.
-  const endContinuousHop = () => {
-    'worklet';
-    if (skippedSV.value) {
-      skippedSV.value = false;
-      const receiverId = receiverIdSV.value;
-      const monitorKey = lastMonitorKeySV.value;
-      runOnJS(continuousHop)(
-        receiverId,
-        receiverId,
-        dragAbsolutePositionSV.value,
-        monitorKey ? monitorKey.split('|') : []
-      );
-    } else {
-      jsPendingSV.value = false;
-    }
-  };
+  // The gesture worklets below are memoized: Reanimated compares their
+  // closures on every render and re-registers the gesture's event handler on
+  // the UI thread when one changed. An event that reaches the UI thread
+  // between the unregister and the register is lost (a touch's begin right
+  // after a sortable flush re-rendered every row, #378 Android).
+  const continuousHop = useMemo(() => {
+    const hop = (...args: Parameters<typeof handleReceiverChange>) => {
+      handleReceiverChange(...args);
+      runOnUI(endHop)();
+    };
+    // Ends a continuous hop on the UI thread: resend the latest state once if
+    // updates were skipped while it was in flight, else allow the next hop.
+    const endHop = () => {
+      'worklet';
+      if (skippedSV.value) {
+        skippedSV.value = false;
+        const receiverId = receiverIdSV.value;
+        const monitorKey = lastMonitorKeySV.value;
+        runOnJS(hop)(
+          receiverId,
+          receiverId,
+          dragAbsolutePositionSV.value,
+          monitorKey ? monitorKey.split('|') : []
+        );
+      } else {
+        jsPendingSV.value = false;
+      }
+    };
+    return hop;
+  }, [handleReceiverChange, skippedSV, receiverIdSV, lastMonitorKeySV, dragAbsolutePositionSV, jsPendingSV]);
 
-  const gesture = useDraxPanGesture({
-    enabled,
-    longPressDelay,
-    maxPointers: 1,
-    shouldCancelWhenOutside: false,
-    touchAction,
-    failOffsetX: failOffset,
-    failOffsetY: failOffset,
+  const callbacks = useMemo((): Pick<
+    DraxPanGestureConfig,
+    'onBegin' | 'onActivate' | 'onUpdate' | 'onDeactivate' | 'onFinalize'
+  > => ({
     // Gesture Handler's own hit test: event.x/y place the view as drawn on the
     // frame it hit-tested, which can differ from RN's touch target (#378).
     onBegin: onGestureBegin
@@ -115,6 +121,8 @@ export const useDragGesture = (
             { x: event.x, y: event.y },
             handleOffsetSV ? handleOffsetSV.value : { x: 0, y: 0 }
           ),
+          // RNGH PointerType.TOUCH is 0. Absent (older RNGH): not a touch.
+          touch: event.pointerType === 0,
         });
       }
       : undefined,
@@ -398,6 +406,28 @@ export const useDragGesture = (
         runOnJS(handleDragEnd)(currentDraggedId, currentReceiverId, true, finalHitResult.monitorIds, touchPos);
       }
     },
+  }), [
+    id, viewSpatialIndexSV, lockDragXPosition, lockDragYPosition, dragBoundsSV,
+    handleOffsetSV, onGestureBegin, continuousHop, draggedIdSV, receiverIdSV,
+    rejectedReceiverIdSV, dragPhaseSV, hoverReadySV, hoverPositionSV,
+    dragAbsolutePositionSV, spatialIndexSV, scrollOffsetsSV, grabOffsetSV,
+    startPositionSV, rootOffsetSV, rootViewRef, needsUpdatesSV, jsPendingSV,
+    lastMonitorKeySV, skippedSV, handleDragStart, handleReceiverChange, handleDragEnd,
+  ]);
+
+  const gesture = useDraxPanGesture({
+    enabled,
+    longPressDelay,
+    maxPointers: 1,
+    shouldCancelWhenOutside: false,
+    touchAction,
+    failOffsetX: failOffset,
+    failOffsetY: failOffset,
+    onBegin: callbacks.onBegin,
+    onActivate: callbacks.onActivate,
+    onUpdate: callbacks.onUpdate,
+    onDeactivate: callbacks.onDeactivate,
+    onFinalize: callbacks.onFinalize,
   });
 
   return gesture;

@@ -1,5 +1,6 @@
 import { act, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Platform } from 'react-native';
 import { create } from 'react-test-renderer';
 
 import { useCallbackDispatch } from '../hooks/useCallbackDispatch';
@@ -45,6 +46,8 @@ jest.mock('react-native-reanimated', () => {
     Easing: { linear: undefined },
   };
 });
+// The web tests' drags would add window touch listeners (none in jest).
+jest.mock('../webTouchScroll', () => ({ setWebTouchScrollBlocked: () => {} }));
 const mockUIQueue: (() => void)[] = [];
 const mockJSQueue: (() => void)[] = [];
 jest.mock('react-native-worklets', () => ({
@@ -211,8 +214,8 @@ const touchCell = (cell: string, pos: { x: number; y: number }) => {
 };
 // Gesture Handler's begin on a cell: its own hit test, on the frame it saw.
 // `localY` is the finger's offset from the cell's top as drawn on that frame.
-const ghBegin = (cell: string, pos: { x: number; y: number }, localY: number) => {
-  act(() => mockDraxProps.get(cell)!.onGestureBegin?.({ finger: pos, grabOffset: { x: pos.x, y: localY } }));
+const ghBegin = (cell: string, pos: { x: number; y: number }, localY: number, isTouch = true) => {
+  act(() => mockDraxProps.get(cell)!.onGestureBegin?.({ finger: pos, grabOffset: { x: pos.x, y: localY }, touch: isTouch }));
   settle();
 };
 const releaseAt = (id: string) => {
@@ -361,7 +364,7 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
       expect(mockDraxProps.get('cell1')!.children).toBe('B'); // not rendered yet
       mockDraxProps.get('cell1')!.onTouchStart?.(event);
       mockDraxProps.get('list')!.onTouchStart!(event);
-      mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 } });
+      mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 }, touch: true });
     });
     settle();
     expect(sortable.data).toEqual(KEYS);
@@ -521,5 +524,69 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     expect(sortable.data).toEqual(MOVED);
     expect(mockDraxProps.get('cell0')!.children).toBe('B');
     expect(sortable._internal.shiftsRef.value).toEqual({});
+  });
+
+  // Android (#378 review, /reorderable-list 2/69 at a 0.50 s hold): no
+  // gesture begin reached JS for the press that lifted C. A new callback on
+  // every render changes the gesture worklets' closure, and Reanimated then
+  // re-registers the event handler on the UI thread; the flush re-renders
+  // every row, and a begin that landed between the unregister and the
+  // register was dropped. The callback must keep its identity.
+  it('keeps the gesture-begin callback across the flush render', () => {
+    setup();
+    dragADownTwoAndRelease();
+    const before = mockDraxProps.get('cell1')!.onGestureBegin;
+    expect(before).toBeDefined();
+    finishSnap();
+    expect(mockDraxProps.get('cell1')!.children).toBe('C'); // rendered again
+    expect(mockDraxProps.get('cell1')!.onGestureBegin).toBe(before);
+  });
+
+  describe('web', () => {
+    const nativeOS = Platform.OS;
+    beforeEach(() => { Platform.OS = 'web'; });
+    afterEach(() => { Platform.OS = nativeOS; });
+
+    // #378 review (Chromium mobile g350 C 3/30; Safari zz-ctl C 14/14 with
+    // the press +35..+37 ms after onSnapEnd): flushIfReady runs in a frame,
+    // React commits the flush in a later task and the shift clear lands a
+    // frame after that. A touch dispatched in between is hit-tested on the
+    // old DOM (cell1 is B, shifted up over slot 0), then cell1 renders C and
+    // the long press lifted C.
+    it('a touch hit-tested on the old DOM while the flush commits drags the row it pressed', () => {
+      setup();
+      dragADownTwoAndRelease();
+      const event = { nativeEvent: { pageX: slot(0).x, pageY: slot(0).y, touches: [{}], changedTouches: [{ identifier: 0 }] } } as never;
+      act(() => {
+        mockCtx.hoverPositionSV.finishSnap();
+        for (let g = 0; g < 200 && (mockUIQueue.length || mockJSQueue.length || jest.getTimerCount()); g++) {
+          if (mockUIQueue.length) mockUIQueue.shift()!();
+          else if (mockJSQueue.length) mockJSQueue.shift()!();
+          else jest.runOnlyPendingTimers();
+        }
+        expect(mockDraxProps.get('cell1')!.children).toBe('B'); // not committed yet
+        // pointerdown (Gesture Handler's begin), then touchstart.
+        mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 }, touch: true });
+        mockDraxProps.get('list')!.onTouchStart!(event);
+      });
+      settle();
+      expect(sortable.data).toEqual(KEYS);
+      expect(mockDraxProps.get('cell1')!.children).toBe('B');
+      mockCtx.dragPhaseSV.value = 'idle';
+      start('cell1', slot(0));
+      move(slot(0), 'cell1');
+      expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+      touch('onTouchEnd', 0);
+    });
+
+    // A mouse press gets no RN touch end (setPressActive), so its begin
+    // must not hold or undo the flush.
+    it('a mouse press does not hold the flush', () => {
+      setup();
+      dragADownTwoAndRelease();
+      ghBegin('cell1', slot(0), 40, false);
+      finishSnap();
+      expect(sortable.data).toEqual(MOVED);
+    });
   });
 });

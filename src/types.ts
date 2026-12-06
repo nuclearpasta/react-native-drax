@@ -327,13 +327,19 @@ export interface DraxViewRenderHoverContent {
 
 // ─── View Props ────────────────────────────────────────────────────────────
 
-/** Used internally - a gesture began on a draggable DraxView. */
+/**
+ * A gesture began on a draggable DraxView (SortableItem's undo of a flush
+ * under a press). Not part of the public API.
+ * @internal
+ */
 export interface DraxGestureBeginEvent {
   /** The finger, root-relative. */
   finger: Position;
   /** The finger relative to the view's top-left, as drawn on the frame
    *  Gesture Handler hit-tested (includes transforms). */
   grabOffset: Position;
+  /** A touch pointer (not a mouse or stylus). */
+  touch: boolean;
 }
 
 /** Props for a DraxView */
@@ -371,8 +377,12 @@ export interface DraxViewProps
    *  blocks horizontal scrolling on touch devices. */
   scrollHorizontal?: boolean;
 
-  /** Used internally (SortableItem, native) - Gesture Handler began a
-   *  gesture on this view (touch down, before the long press). */
+  /**
+   * Gesture Handler began a gesture on this view (touch down, before the long
+   * press). Used by SortableItem only; not part of the public API and may
+   * change without notice.
+   * @internal
+   */
   onGestureBegin?: (event: DraxGestureBeginEvent) => void;
 
   // ─── Callback props (formerly in DraxProtocol) ─────────────────────

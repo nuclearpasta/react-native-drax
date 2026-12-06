@@ -3,8 +3,7 @@ import type { ReactNode } from 'react';
 
 import type { DraxPanGestureConfig } from '../compat';
 import { useCallbackDispatch } from '../hooks/useCallbackDispatch';
-// useDragGesture calls no React hooks, so it runs as a plain function here.
-import { useDragGesture as createDragGesture } from '../hooks/useDragGesture';
+import { useDragGesture } from '../hooks/useDragGesture';
 import { useSortableBoard } from '../hooks/useSortableBoard';
 import { useSortableList } from '../hooks/useSortableList';
 import { SortableBoardContainer } from '../SortableBoardContainer';
@@ -19,6 +18,12 @@ import type { DraxViewProps, SortableListHandle, SpatialEntry } from '../types';
 // its props (monitors by id, rows by item). The UI and JS threads are two
 // FIFO queues: runOnUI and runOnJS enqueue, the test drains them, so the
 // cross-thread ordering is explicit.
+
+// useDragGesture memoizes its worklets (useMemo), so it runs inside a render.
+const createDragGesture = (...args: Parameters<typeof useDragGesture>) => {
+  const Probe = () => { useDragGesture(...args); return null; };
+  act(() => { create(<Probe />); });
+};
 
 const mockDraxProps = new Map<string, DraxViewProps>();
 jest.mock('../DraxView', () => ({

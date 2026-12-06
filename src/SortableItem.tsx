@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -180,23 +180,38 @@ const SortableItemInner = ({
   // Where this cell was drawn on the frame Gesture Handler hit-tested (the
   // finger minus its offset in the view), its layout rect and its measurement
   // origin (root-relative), read only when a touch follows a flush
-  // (onItemTouchStart). Native only: on web, hit tests and renders share the
-  // JS thread.
-  const onGestureBegin = Platform.OS === 'web' ? undefined : (event: DraxGestureBeginEvent) => {
-    const block = onItemTouchStart?.(index, () => {
-      const entries = spatialIndexSV.value;
-      const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
-      const entry = entries[entryIndex];
-      if (!entry) return undefined;
-      const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
-      return {
-        drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
-        layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
-        origin: { x: pos.x - entry.x, y: pos.y - entry.y },
-      };
-    }, () => setPressBlocked(false));
-    if (block) setPressBlocked(true);
-  };
+  // (onItemTouchStart). On web too: the flush's DOM commit and its shift
+  // clear land in later tasks, and a touch in between is hit-tested on the
+  // old DOM or on the new rows at their old shifts. Touch pointers only: a
+  // mouse press gets no RN touch end to clear the press (setPressActive).
+  const gestureBeginRef = useRef<((event: DraxGestureBeginEvent) => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    gestureBeginRef.current = (event: DraxGestureBeginEvent) => {
+      if (Platform.OS === 'web' && !event.touch) return;
+      const block = onItemTouchStart?.(index, () => {
+        const entries = spatialIndexSV.value;
+        const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
+        const entry = entries[entryIndex];
+        if (!entry) return undefined;
+        const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
+        return {
+          drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
+          layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
+          origin: { x: pos.x - entry.x, y: pos.y - entry.y },
+        };
+      }, () => setPressBlocked(false));
+      if (block) setPressBlocked(true);
+    };
+  });
+  // Stable identity: it is in the gesture worklets' closure, and a changed
+  // closure makes Reanimated re-register the gesture's event handler on the
+  // UI thread. The flush re-renders every row, and a touch's begin that
+  // reached the UI thread between the unregister and the register was
+  // dropped, so the flush stayed under the press (#378, Android).
+  const onGestureBegin = useCallback(
+    (event: DraxGestureBeginEvent) => gestureBeginRef.current?.(event),
+    []
+  );
 
   /** A follow-up measure is pending (see onMeasure). */
   const remeasureRef = useRef(false);
