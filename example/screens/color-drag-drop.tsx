@@ -7,7 +7,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import Icon from '../components/icons/Icon';
 import { DraxProvider, DraxView, DraxViewDragStatus, snapToAlignment } from 'react-native-drax';
 import { useTheme } from '../components/ThemeContext';
 import { ExampleLinks } from '../components/ExampleLinks';
@@ -338,7 +338,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'flex-end',
     alignItems: 'flex-end',
   },

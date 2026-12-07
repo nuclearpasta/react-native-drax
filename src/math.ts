@@ -21,6 +21,20 @@ export const getRelativePosition = (
   };
 };
 
+/**
+ * Grab offset (touch position within the DraxView) from a gesture event.
+ * `eventPos` is the touch relative to the view the GestureDetector wraps: the
+ * DraxView itself, or its DraxHandle. `handleOffset` is the handle's offset
+ * within the DraxView ({0, 0} when there is no handle).
+ */
+export const computeGrabOffsetWorklet = (
+  eventPos: Position,
+  handleOffset: Position
+): Position => {
+  'worklet';
+  return { x: eventPos.x + handleOffset.x, y: eventPos.y + handleOffset.y };
+};
+
 export const generateRandomId = () =>
   `${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`;
 
@@ -71,13 +85,16 @@ const MONITOR_HIT_TEST_PADDING = 100;
  * @param scrollOffsets - Scroll offsets per entry
  * @param excludeId - ID of the dragged view (excluded from hit-testing)
  * @param draggedDimensions - Optional dimensions of the dragged view (needed for intersect/contain)
+ * @param touchPosition - Optional finger position (absolute), used by 'touch' receivers.
+ *   Without it, 'touch' receivers fall back to `position`.
  */
 export const hitTestWorklet = (
   position: Position,
   entries: SpatialEntry[],
   scrollOffsets: Position[],
   excludeId: string,
-  draggedDimensions?: ViewDimensions
+  draggedDimensions?: ViewDimensions,
+  touchPosition?: Position
 ): HitTestResult => {
   'worklet';
 
@@ -114,13 +131,40 @@ export const hitTestWorklet = (
     // Compute absolute position by walking parent chain
     const absPos = computeAbsolutePositionWorklet(i, entries, scrollOffsets);
 
-    const recLeft = absPos.x;
-    const recTop = absPos.y;
-    const recRight = recLeft + entry.width;
-    const recBottom = recTop + entry.height;
+    // A receiver only counts where its ancestors show it, e.g. a row only
+    // inside its list's viewport. Monitors keep their full (padded) bounds.
+    let recLeft = absPos.x;
+    let recTop = absPos.y;
+    let recRight = recLeft + entry.width;
+    let recBottom = recTop + entry.height;
+    if (!entry.monitoring && entry.parentIndex >= 0) {
+      // Walk up once, accumulating each ancestor's absolute origin from the
+      // child's: child abs = parent abs + child.x - parentScroll.
+      let childAbsX = absPos.x;
+      let childAbsY = absPos.y;
+      let child = entry;
+      let pIdx = entry.parentIndex;
+      while (pIdx >= 0) {
+        const parent = entries[pIdx];
+        if (!parent) break;
+        const ps = scrollOffsets[pIdx];
+        const px = childAbsX - child.x + (ps ? ps.x : 0);
+        const py = childAbsY - child.y + (ps ? ps.y : 0);
+        if (parent.width > 0 && parent.height > 0) {
+          if (px > recLeft) recLeft = px;
+          if (py > recTop) recTop = py;
+          if (px + parent.width < recRight) recRight = px + parent.width;
+          if (py + parent.height < recBottom) recBottom = py + parent.height;
+        }
+        childAbsX = px; childAbsY = py; child = parent; pIdx = parent.parentIndex;
+      }
+    }
+    if (recRight <= recLeft || recBottom <= recTop) continue; // clipped away
 
     let isHit: boolean;
     const algo = entry.collisionAlgorithm;
+    // Point for point-based tests: the finger for 'touch', else the hover center
+    const point = algo === 'touch' && touchPosition ? touchPosition : position;
 
     if (algo === 'intersect' && dw > 0 && dh > 0) {
       // Any overlap between dragged view and receiver
@@ -137,12 +181,12 @@ export const hitTestWorklet = (
         dragTop >= recTop &&
         dragBottom <= recBottom;
     } else {
-      // Default 'center': hover center is inside receiver
+      // Default 'center' (hover center) or 'touch' (finger) is inside receiver
       isHit =
-        position.x >= recLeft &&
-        position.y >= recTop &&
-        position.x < recRight &&
-        position.y < recBottom;
+        point.x >= recLeft &&
+        point.y >= recTop &&
+        point.x < recRight &&
+        point.y < recBottom;
     }
 
     if (isHit) {
@@ -159,10 +203,10 @@ export const hitTestWorklet = (
     } else if (entry.monitoring) {
       // Padded bounds check for monitoring views only (tolerates hover drift during auto-scroll)
       const isPaddedHit =
-        position.x >= recLeft - MONITOR_HIT_TEST_PADDING &&
-        position.y >= recTop - MONITOR_HIT_TEST_PADDING &&
-        position.x < recRight + MONITOR_HIT_TEST_PADDING &&
-        position.y < recBottom + MONITOR_HIT_TEST_PADDING;
+        point.x >= recLeft - MONITOR_HIT_TEST_PADDING &&
+        point.y >= recTop - MONITOR_HIT_TEST_PADDING &&
+        point.x < recRight + MONITOR_HIT_TEST_PADDING &&
+        point.y < recBottom + MONITOR_HIT_TEST_PADDING;
       if (isPaddedHit) {
         monitorIds.push(entry.id);
       }
@@ -331,3 +375,13 @@ export function packGrid(
 
   return { positions, totalRows: count > 0 ? maxRow + 1 : 0 };
 }
+
+/**
+ * Whether a view is placed by a transform (LegendList: absolute at 0,0 plus
+ * translate), given its layout position (measureLayout, no transforms) and its
+ * visual position (measure()). Only an axis whose layout position is 0 counts:
+ * a vertical FlatList row (x 0, y > 0) moved by a sortable shift keeps its
+ * layout position.
+ */
+export const isTransformPositioned = (layout: Position, visual: Position) =>
+  (layout.x === 0 && Math.abs(visual.x) > 1) || (layout.y === 0 && Math.abs(visual.y) > 1);

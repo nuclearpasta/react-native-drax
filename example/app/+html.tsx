@@ -1,5 +1,6 @@
-import { ScrollViewStyleReset } from 'expo-router/html';
+import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
+import { EMBED_BOOTSTRAP_SCRIPT, EMBED_CSS } from '../components/EmbedMode';
 
 const TITLE = 'react-native-drax — Live Demo';
 const DESCRIPTION =
@@ -16,8 +17,15 @@ const darkModeCSS = `
 `;
 
 export default function Root({ children }: PropsWithChildren) {
+  // Expo SDK 58 renders static HTML through React streaming and hands the
+  // bundle <script> tags, CSS links and the react-native-web style element to
+  // the custom root through this context. Without headNodes/bodyNodes the
+  // exported pages ship no JS and the demo never leaves "Loading...".
+  const { htmlAttributes, headNodes, bodyAttributes, bodyNodes } =
+    useServerDocumentContext();
   return (
-    <html lang="en">
+    // The embed bootstrap script sets data-embed on <html> before hydration.
+    <html lang="en" {...htmlAttributes} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -67,10 +75,17 @@ export default function Root({ children }: PropsWithChildren) {
 
         <link rel="icon" type="image/svg+xml" href="/react-native-drax/example/assets/favicon.svg" />
 
+        {/* Embed mode (?embed=1): flag <html> and hide chrome before first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: EMBED_BOOTSTRAP_SCRIPT }} />
+        <style dangerouslySetInnerHTML={{ __html: EMBED_CSS }} />
         <ScrollViewStyleReset />
         <style dangerouslySetInnerHTML={{ __html: darkModeCSS }} />
+        {headNodes}
       </head>
-      <body>{children}</body>
+      <body {...bodyAttributes}>
+        {children}
+        {bodyNodes}
+      </body>
     </html>
   );
 }
