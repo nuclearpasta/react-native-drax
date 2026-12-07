@@ -1,6 +1,6 @@
 {
   "name": "react-native-drax",
-  "version": "1.1.0",
+  "version": "1.2.0-rc.3",
   "description": "A drag and drop system for React Native",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
@@ -31,6 +31,7 @@
     "typecheck": "tsc && tsc --project tsconfig.test.json && tsc --project example/tsconfig.json",
     "lint": "eslint .",
     "test": "jest --passWithNoTests",
+    "test:docs-site": "node docs-site/scripts/check-not-found-route.cjs && node docs-site/scripts/check-docs-home-url.cjs && node docs-site/scripts/check-stalled-navigation.cjs",
     "release": "release-it"
   },
   "keywords": [

@@ -1,12 +1,13 @@
+import { act, createElement } from 'react';
 import { Platform } from 'react-native';
+import { create } from 'react-test-renderer';
 
 import type { DraxPanGestureConfig } from '../../compat';
 import { useDragGesture } from '../useDragGesture';
 
-// useDragGesture calls no React hooks itself, so it runs as a plain function
-// once its two dependencies are mocked: the compat pan hook (to capture the
-// callbacks) and the Drax context (plain `{ value }` objects stand in for
-// SharedValues). runOnJS calls through synchronously.
+// useDragGesture runs once its two dependencies are mocked: the compat pan
+// hook (to capture the callbacks) and the Drax context (plain `{ value }`
+// objects stand in for SharedValues). runOnJS calls through synchronously.
 let mockConfig: DraxPanGestureConfig;
 jest.mock('../../compat', () => ({
   useDraxPanGesture: (c: DraxPanGestureConfig) => {
@@ -44,6 +45,12 @@ const mockCtx = {
 };
 jest.mock('../useDraxContext', () => ({ useDraxInternalContext: () => mockCtx }));
 
+// useDragGesture memoizes its worklets (useMemo), so it runs inside a render.
+const callDragGesture = (...args: unknown[]) => {
+  const Probe = () => { (useDragGesture as (...a: unknown[]) => unknown)(...args); return null; };
+  act(() => { create(createElement(Probe)); });
+};
+
 const event = { x: 0, y: 0, absoluteX: 0, absoluteY: 0 };
 
 describe('useDragGesture end callbacks', () => {
@@ -52,7 +59,7 @@ describe('useDragGesture end callbacks', () => {
     mockCtx.draggedIdSV.value = 'item';
     mockCtx.receiverIdSV.value = 'zone';
     mockCtx.dragPhaseSV.value = 'dragging';
-    useDragGesture('item', sv(0) as never, true, 250);
+    callDragGesture('item', sv(0), true, 250);
   });
 
   it('drops on a normal end', () => {
@@ -79,7 +86,7 @@ describe('useDragGesture web touch-action', () => {
   });
   const touchActionFor = (os: typeof Platform.OS, ...args: unknown[]) => {
     Platform.OS = os;
-    (useDragGesture as (...a: unknown[]) => unknown)('item', sv(0), ...args);
+    callDragGesture('item', sv(0), ...args);
     return mockConfig.touchAction;
   };
 
@@ -99,5 +106,28 @@ describe('useDragGesture web touch-action', () => {
 
   it('is unset on native', () => {
     expect(touchActionFor('ios', true, 0)).toBeUndefined();
+  });
+});
+
+// Reanimated compares the gesture worklets' closures on every render and
+// re-registers the event handler on the UI thread when one changed; an event
+// in between is lost (#378 Android: a sortable flush re-rendered every row
+// and a touch's begin was dropped). Same inputs, same worklets.
+describe('useDragGesture worklet identity', () => {
+  it('keeps the gesture callbacks across a re-render with the same inputs', () => {
+    const onGestureBegin = jest.fn();
+    const indexSV = sv(0);
+    const Probe = ({ n }: { n: number }) => {
+      useDragGesture('item', indexSV as never, true, 250, undefined, undefined, undefined, undefined, undefined, undefined, onGestureBegin);
+      return n > 0 ? null : null;
+    };
+    let root: ReturnType<typeof create> | undefined;
+    act(() => { root = create(createElement(Probe, { n: 1 })); });
+    const first = mockConfig;
+    act(() => { root!.update(createElement(Probe, { n: 2 })); });
+    expect(mockConfig).not.toBe(first); // rendered again
+    for (const key of ['onBegin', 'onActivate', 'onUpdate', 'onDeactivate', 'onFinalize'] as const) {
+      expect(mockConfig[key]).toBe(first[key]);
+    }
   });
 });

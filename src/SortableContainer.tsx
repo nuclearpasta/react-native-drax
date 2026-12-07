@@ -1,7 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { StyleSheet } from 'react-native';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { GestureResponderEvent, StyleProp, ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import Reanimated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { runOnJS, runOnUI } from 'react-native-worklets';
@@ -1010,6 +1010,33 @@ export const SortableContainer = ({
     return providedSnapTarget ?? defaultSnapbackTarget;
   };
 
+  // A touch that may become a drag holds the flush (see flushIfReady),
+  // until the last touch that began in this list ends. Tracked by
+  // identifier: nativeEvent.touches counts every touch on the screen.
+  const listTouchesRef = useRef(new Set<number>());
+  const onTouchStart = (event: GestureResponderEvent) => {
+    draxViewProps?.onTouchStart?.(event);
+    // The only touch on screen: a new sequence, so no earlier touch is still
+    // down. Drops an identifier whose end never reached the list (a responder
+    // steal can eat it), which would otherwise hold the flush forever.
+    const { touches, changedTouches } = event.nativeEvent;
+    if (touches.length <= changedTouches.length) listTouchesRef.current.clear();
+    for (const t of changedTouches) listTouchesRef.current.add(t.identifier);
+    sortable._internal.setPressActive(true);
+  };
+  const endTouches = (event: GestureResponderEvent) => {
+    for (const t of event.nativeEvent.changedTouches) listTouchesRef.current.delete(t.identifier);
+    if (listTouchesRef.current.size === 0) sortable._internal.setPressActive(false);
+  };
+  const onTouchEnd = (event: GestureResponderEvent) => {
+    draxViewProps?.onTouchEnd?.(event);
+    endTouches(event);
+  };
+  const onTouchCancel = (event: GestureResponderEvent) => {
+    draxViewProps?.onTouchCancel?.(event);
+    endTouches(event);
+  };
+
   const handleMeasure = (event: any) => {
     draxViewProps?.onMeasure?.(event);
     containerMeasurementsRef.current = event;
@@ -1024,6 +1051,9 @@ export const SortableContainer = ({
       scrollPosition={scrollPosition}
       monitoring
       onMeasure={handleMeasure}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
       onMonitorDragStart={onMonitorDragStart}
       onMonitorDragOver={onMonitorDragOver}
       onMonitorDragExit={onMonitorDragExit}

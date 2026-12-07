@@ -19,12 +19,17 @@ import { create } from 'react-test-renderer';
 
 import type { DraxPanGestureConfig } from '../../compat';
 import { useCallbackDispatch } from '../../hooks/useCallbackDispatch';
-// useDragGesture calls no React hooks, so it runs as a plain function here.
-import { useDragGesture as createDragGesture } from '../../hooks/useDragGesture';
+import { useDragGesture } from '../../hooks/useDragGesture';
 import { useSortableList } from '../../hooks/useSortableList';
 import { SortableContainer } from '../../SortableContainer';
 import type { DraxViewProps, SpatialEntry } from '../../types';
 import { SortableItem } from '../../SortableItem';
+
+// useDragGesture memoizes its worklets (useMemo), so it runs inside a render.
+const createDragGesture = (...args: Parameters<typeof useDragGesture>) => {
+  const Probe = () => { useDragGesture(...args); return null; };
+  act(() => { create(<Probe />); });
+};
 
 const mockDraxProps = new Map<string, DraxViewProps>();
 jest.mock('../../DraxView', () => ({

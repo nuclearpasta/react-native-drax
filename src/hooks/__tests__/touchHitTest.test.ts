@@ -1,3 +1,6 @@
+import { act, createElement } from 'react';
+import { create } from 'react-test-renderer';
+
 import type { DraxPanGestureConfig } from '../../compat';
 import type { CollisionAlgorithm, SpatialEntry } from '../../types';
 import { useDragGesture } from '../useDragGesture';
@@ -59,6 +62,12 @@ jest.mock('../useDraxContext', () => ({
   useDraxInternalContext: () => mockCtx,
 }));
 
+// useDragGesture memoizes its worklets (useMemo), so it runs inside a render.
+const callDragGesture = (...args: unknown[]) => {
+  const Probe = () => { (useDragGesture as (...a: unknown[]) => unknown)(...args); return null; };
+  act(() => { create(createElement(Probe)); });
+};
+
 /** Grab at x=grabX inside the item, move the finger to x=toX; return the receiver. */
 const dragTo = (algo: CollisionAlgorithm, grabX: number, toX: number) => {
   mockHandleReceiverChange.mockClear();
@@ -71,7 +80,7 @@ const dragTo = (algo: CollisionAlgorithm, grabX: number, toX: number) => {
 
 describe('hit-test point (no drag handle)', () => {
   beforeEach(() => {
-    useDragGesture('item', sv(0) as never, sv(true) as never, sv(250) as never);
+    callDragGesture('item', sv(0), sv(true), sv(250));
   });
 
   it("'center': touch over the receiver, center not -> no receiver", () => {

@@ -91,6 +91,7 @@ const DRAX_PROP_KEYS: ReadonlySet<string> = new Set([
   'dragActivationFailOffset',
   'collisionAlgorithm',
   'scrollHorizontal',
+  'onGestureBegin',
 ]);
 
 /** Extract only ViewProps-compatible props by filtering out Drax-specific keys */
@@ -353,7 +354,8 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
     dragBoundsSV,
     props.dragActivationFailOffset,
     scrollHorizontal,
-    dragHandle ? handleOffsetSV : undefined
+    dragHandle ? handleOffsetSV : undefined,
+    props.onGestureBegin
   );
 
   // ── Animated styles ────────────────────────────────────────────────

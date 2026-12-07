@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -15,11 +15,13 @@ import Reanimated, {
 import { DraxView } from './DraxView';
 import { useDraxContext } from './hooks/useDraxContext';
 import { computeResetStyle } from './hooks/useViewStyles';
+import { computeAbsolutePositionWorklet } from './math';
 import type { SortableItemContextValue } from './SortableItemContext';
 import { SortableItemContext } from './SortableItemContext';
 import type { ResolvedAnimationConfig } from './params';
 import { resolveAnimationConfig } from './params';
 import type {
+  DraxGestureBeginEvent,
   DraxViewMeasurementHandler,
   DraxViewProps,
   Position,
@@ -144,10 +146,11 @@ const SortableItemInner = ({
     dragActiveRef,
     fixedKeys,
     dragStartIndexRef,
+    onItemTouchStart,
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
-  const { hoverReadySV, draggedIdSV } = useDraxContext();
+  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV } = useDraxContext();
 
   const originalIndex = originalIndexes[index] ?? index;
   const item = rawData[originalIndex];
@@ -167,6 +170,48 @@ const SortableItemInner = ({
   // Store this DraxView's registered ID in a SharedValue so useAnimatedStyle
   // can compare it with draggedIdSV on the UI thread.
   const viewIdSV = useSharedValue('');
+  const viewIdRef = useRef('');
+
+  // A touch hit-tested on a frame that showed this cell where its item is not
+  // (see onItemTouchStart) must not drag it: not draggable until the list's
+  // last touch ends.
+  const [pressBlocked, setPressBlocked] = useState(false);
+
+  // Where this cell was drawn on the frame Gesture Handler hit-tested (the
+  // finger minus its offset in the view), its layout rect and its measurement
+  // origin (root-relative), read only when a touch follows a flush
+  // (onItemTouchStart). On web too: the flush's DOM commit and its shift
+  // clear land in later tasks, and a touch in between is hit-tested on the
+  // old DOM or on the new rows at their old shifts. Touch pointers only: a
+  // mouse press gets no RN touch end to clear the press (setPressActive).
+  const gestureBeginRef = useRef<((event: DraxGestureBeginEvent) => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    gestureBeginRef.current = (event: DraxGestureBeginEvent) => {
+      if (Platform.OS === 'web' && !event.touch) return;
+      const block = onItemTouchStart?.(index, () => {
+        const entries = spatialIndexSV.value;
+        const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
+        const entry = entries[entryIndex];
+        if (!entry) return undefined;
+        const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
+        return {
+          drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
+          layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
+          origin: { x: pos.x - entry.x, y: pos.y - entry.y },
+        };
+      }, () => setPressBlocked(false));
+      if (block) setPressBlocked(true);
+    };
+  });
+  // Stable identity: it is in the gesture worklets' closure, and a changed
+  // closure makes Reanimated re-register the gesture's event handler on the
+  // UI thread. The flush re-renders every row, and a touch's begin that
+  // reached the UI thread between the unregister and the register was
+  // dropped, so the flush stayed under the press (#378, Android).
+  const onGestureBegin = useCallback(
+    (event: DraxGestureBeginEvent) => gestureBeginRef.current?.(event),
+    []
+  );
 
   /** A follow-up measure is pending (see onMeasure). */
   const remeasureRef = useRef(false);
@@ -220,7 +265,7 @@ const SortableItemInner = ({
         lockDragXPosition={lockToMainAxis && !horizontal}
         lockDragYPosition={lockToMainAxis && horizontal}
         scrollHorizontal={horizontal || undefined}
-        draggable={!fixed}
+        draggable={!fixed && !pressBlocked}
         accessibilityLabel={defaultA11yLabel}
         accessibilityHint={defaultA11yHint}
         accessibilityRole="adjustable"
@@ -231,7 +276,9 @@ const SortableItemInner = ({
           // Capture the DraxView's registered ID so useAnimatedStyle can match
           // it against draggedIdSV for visibility control.
           viewIdSV.value = reg?.id ?? '';
+          viewIdRef.current = reg?.id ?? '';
         }}
+        onGestureBegin={onGestureBegin}
         onDragStart={(event) => {
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.
@@ -270,13 +317,15 @@ const SortableItemInner = ({
               }
             }
           }
-          // A measurement that includes transforms (web, or measure() when
+          // A measurement that includes transforms (measure() when
           // transform-detected) includes the row's shift as
           // rendered, which can lag shiftsJSRef: mid-animation, or just after
           // a drop clears the shifts. Slot boundaries are fixed for a drag, so
           // keep the row's measurement while its list drags; otherwise
           // measure once more after the cleared shift has rendered.
-          const transformed = Platform.OS === 'web' || !!measurements?._transformDetected;
+          // Web is never transformed: react-native-web's measureLayout sums
+          // offsetTop/offsetLeft, which leave out CSS transforms.
+          const transformed = !!measurements?._transformDetected;
           const keep = transformed && dragStartIndexRef.current !== undefined
             && !!itemKey && itemMeasurements.current.has(itemKey);
           if (transformed && !keep) {
@@ -289,10 +338,10 @@ const SortableItemInner = ({
           }
           if (itemKey && measurements && !keep) {
             // Subtract Drax shift transforms when they're included in the
-            // measurement. On web: measureLayout always includes transforms.
-            // On native: measureLayout ignores transforms, UNLESS DraxView
-            // auto-detected transform-based positioning (LegendList) and
-            // switched to measure() — flagged via _transformDetected.
+            // measurement. measureLayout ignores transforms (native and web),
+            // UNLESS DraxView auto-detected transform-based positioning
+            // (LegendList) and switched to measure() — flagged via
+            // _transformDetected.
             let adjX = measurements.x;
             let adjY = measurements.y;
             if (transformed) {

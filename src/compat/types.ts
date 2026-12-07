@@ -11,6 +11,8 @@ export interface DraxPanEvent {
   y: number;
   absoluteX: number;
   absoluteY: number;
+  /** RNGH PointerType: 0 touch, 1 stylus, 2 mouse. */
+  pointerType?: number;
   /** RNGH 3.0.0-beta.3+ end events (onDeactivate/onFinalize): true when the
    *  gesture was cancelled or failed. Absent on v2 and earlier v3 betas. */
   canceled?: boolean;
@@ -31,6 +33,10 @@ export interface DraxPanGestureConfig {
    *  Prevents accidental drags when the user is trying to scroll. */
   failOffsetX?: number | [number, number];
   failOffsetY?: number | [number, number];
+  /** Called when the gesture begins (touch down on the view, before any
+   *  activation). Event x/y are relative to the view as drawn on the frame
+   *  Gesture Handler hit-tested. */
+  onBegin?: (event: DraxPanEvent) => void;
   onActivate: (event: DraxPanEvent) => void;
   onUpdate: (event: DraxPanEvent) => void;
   /** Called when an active gesture ends. `didSucceed` is false when the
