@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Platform, Text, useColorScheme, View } from 'react-native';
+import { DemoIntro } from './DemoIntro';
+import { useTheme } from './ThemeContext';
 
 const isWeb = Platform.OS === 'web';
 // True only in the static-render bundle. The browser bundle evaluates this
@@ -8,7 +10,27 @@ const isWeb = Platform.OS === 'web';
 // render or React hydration fails (error #418).
 const isSSR = isWeb && typeof window === 'undefined';
 
-function Placeholder({ name }: { name: string }) {
+// Same theme source as the page background and the home screen (header toggle
+// included). ThemeProvider hydrates with its light server snapshot, so the
+// first client render matches the static HTML. useColorScheme() would not: on
+// web it reads the system scheme in the first client render.
+function IntroPlaceholder() {
+  const { theme } = useTheme();
+  return (
+    <View style={{ flex: 1 }}>
+      <DemoIntro color={theme.text} muted={theme.muted} />
+    </View>
+  );
+}
+
+function Placeholder({ name, intro }: { name: string; intro?: boolean }) {
+  if (intro) {
+    return <IntroPlaceholder />;
+  }
+  return <ScreenPlaceholder name={name} />;
+}
+
+function ScreenPlaceholder({ name }: { name: string }) {
   const isDark = useColorScheme() === 'dark';
   const color = isDark ? '#e0e0e0' : '#000';
   return (
@@ -30,6 +52,7 @@ function Placeholder({ name }: { name: string }) {
 export function clientScreen(
   importFn: () => Promise<{ default: ComponentType }>,
   name: string,
+  options?: { intro?: boolean },
 ): ComponentType {
   const LazyScreen = isSSR ? null : lazy(importFn);
 
@@ -40,11 +63,11 @@ export function clientScreen(
     }, []);
 
     if (!mounted || !LazyScreen) {
-      return <Placeholder name={name} />;
+      return <Placeholder name={name} intro={options?.intro} />;
     }
 
     return (
-      <Suspense fallback={<Placeholder name={name} />}>
+      <Suspense fallback={<Placeholder name={name} intro={options?.intro} />}>
         <LazyScreen />
       </Suspense>
     );
