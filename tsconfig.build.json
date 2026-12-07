@@ -1,5 +1,8 @@
 {
   "extends": "./tsconfig",
+  "compilerOptions": {
+    "stripInternal": true
+  },
   "exclude": [
     "example",
     "lib",
