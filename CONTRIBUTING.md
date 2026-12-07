@@ -14,6 +14,8 @@ We understand how frustrating it can be to open an issue or pull request and not
 
 ## Development
 
+Docs are published at https://nuclearpasta.com/react-native-drax; the source lives in `docs-site/`.
+
 The repo is a Yarn 4 workspace (the library at the root, plus `example/` and `docs-site/`). Use the Node version in `.nvmrc` and enable Corepack so the pinned Yarn version is used:
 
 ```bash
