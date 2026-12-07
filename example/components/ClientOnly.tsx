@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Platform, Text, useColorScheme, View } from 'react-native';
 import { DemoIntro } from './DemoIntro';
+import { useTheme } from './ThemeContext';
 
 const isWeb = Platform.OS === 'web';
 // True only in the static-render bundle. The browser bundle evaluates this
@@ -9,15 +10,15 @@ const isWeb = Platform.OS === 'web';
 // render or React hydration fails (error #418).
 const isSSR = isWeb && typeof window === 'undefined';
 
-// Colours match the home screen theme so the intro does not shift on hydration.
+// Same theme source as the page background and the home screen (header toggle
+// included). ThemeProvider hydrates with its light server snapshot, so the
+// first client render matches the static HTML. useColorScheme() would not: on
+// web it reads the system scheme in the first client render.
 function IntroPlaceholder() {
-  const isDark = useColorScheme() === 'dark';
+  const { theme } = useTheme();
   return (
     <View style={{ flex: 1 }}>
-      <DemoIntro
-        color={isDark ? '#f5f5f0' : '#111111'}
-        muted={isDark ? '#afafa8' : '#5d5d5d'}
-      />
+      <DemoIntro color={theme.text} muted={theme.muted} />
     </View>
   );
 }
