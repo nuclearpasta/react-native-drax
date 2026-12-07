@@ -186,6 +186,10 @@ The composable API (`useSortableList` + `SortableContainer` + `SortableItem`) is
 - `dragged.absoluteMeasurements` / `hoverMeasurements` are filled only when `buildDraggedViewData(..., withFrames)` is true: drag start, drag end, and `handleReceiverChange` frames where the receiver or the monitor set changed. Steady over/drag frames skip them (the spatial index read + parent walk would run every frame for every monitor, e.g. each sortable list).
 - `dragAbsolutePosition` is the hover centre during a drag (hit-test point) but the hover top-left in drop/end events (`handleDragEnd` uses `hoverPositionSV`), so `receiveOffset`/`dragOffset` at drop differ from the last over event.
 
+## Published typings (`@internal`)
+
+- `tsconfig.build.json` (bob's `typescript` target) sets `stripInternal`, so a declaration tagged `@internal` is left out of `lib/typescript` (#394): `DraxGestureBeginEvent`, `DraxViewProps.onGestureBegin`, and `useDragGesture` (not in package `exports`; its signature names `DraxGestureBeginEvent`, so without the tag its d.ts would import a stripped type, TS2305). Tagging a type `@internal` means tagging every emitted declaration that names it. Check: `yarn prepare`, grep `lib/typescript` for the symbol, and tsc a consumer that re-exports every emitted d.ts.
+
 ## Namespace API
 
 - `import { Drax } from 'react-native-drax'` for `Drax.View`, `Drax.Provider`, `Drax.Handle`, etc.

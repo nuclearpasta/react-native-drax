@@ -18,6 +18,9 @@ import { useDraxInternalContext } from './useDraxContext';
  *
  * `enabled` and `longPressDelay` are plain values so the gesture config built
  * in the render where they change already carries them (#267).
+ *
+ * Not exported from the package; stripped from the published typings.
+ * @internal
  */
 export const useDragGesture = (
   id: string,
