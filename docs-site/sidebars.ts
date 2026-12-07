@@ -43,6 +43,7 @@ const sidebars: SidebarsConfig = {
         'examples/color-drag-drop',
         'examples/reorderable-list',
         'examples/reorderable-grid',
+        'examples/mixed-grid',
         'examples/drag-handles',
         'examples/drag-bounds',
         'examples/collision-modes',
@@ -89,6 +90,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'api/utilities/snap-to-alignment',
         'api/utilities/drax-namespace',
+        'api/utilities/pack-grid',
       ],
     },
     {

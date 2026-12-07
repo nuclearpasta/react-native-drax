@@ -64,6 +64,8 @@ Built on [Reanimated 4](https://docs.swmansion.com/react-native-reanimated/) and
 
 ## 📦 Installation
 
+_📚 Docs: [Getting Started](https://nuclearpasta.com/react-native-drax/getting-started)_
+
 ```bash
 npm install react-native-drax
 # or
@@ -127,6 +129,8 @@ import { DraxProvider, DraxView } from 'react-native-drax';
 
 ### 👋 Basic Drag-and-Drop
 
+_📚 Docs: [Drag and Drop](https://nuclearpasta.com/react-native-drax/guides/drag-and-drop)_
+
 ```tsx
 import { DraxProvider, DraxView } from 'react-native-drax';
 
@@ -150,6 +154,8 @@ function App() {
 ```
 
 ### 📋 Sortable List
+
+_📚 Docs: [Sortable List](https://nuclearpasta.com/react-native-drax/guides/sortable-list) · [Sortable Grid](https://nuclearpasta.com/react-native-drax/guides/sortable-grid)_
 
 The simplest way to make a reorderable list:
 
@@ -193,6 +199,8 @@ import { FlashList } from '@shopify/flash-list';
 ```
 
 ### 🧱 Composable API
+
+_📚 Docs: [Composable API](https://nuclearpasta.com/react-native-drax/guides/composable-api)_
 
 For full control, use the composable primitives directly:
 
@@ -242,6 +250,8 @@ This pattern works with any list component — FlatList, FlashList, LegendList, 
 ## 🎛 Features
 
 ### ✊ Drag Handles
+
+_📚 Docs: [Drag Handles](https://nuclearpasta.com/react-native-drax/guides/drag-handles)_
 
 Only the handle area starts a drag — the rest of the view scrolls normally:
 
@@ -351,6 +361,8 @@ Device reduced motion settings are respected automatically.
 ```
 
 ### 🔀 Cross-Container Sortable (Experimental)
+
+_📚 Docs: [Cross-Container Drag (Experimental)](https://nuclearpasta.com/react-native-drax/guides/cross-container-drag)_
 
 Move items between lists (cross-list reorder). Each `SortableContainer` inside a `SortableBoardContainer` registers itself as a column, under the `id` you pass to its `useSortableList`:
 
@@ -483,6 +495,8 @@ import { Drax } from 'react-native-drax';
 | `packGrid` | Bin-pack mixed-size items into a grid (use with `getItemSpan`) |
 
 ## 💡 Examples
+
+_📚 Docs: [Examples](https://nuclearpasta.com/react-native-drax/examples)_
 
 The `example/` directory contains an Expo Router app with 11 screens demonstrating all features:
 
