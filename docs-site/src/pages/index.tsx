@@ -46,7 +46,8 @@ function HeroSection() {
     <section className="hero-section">
       <p className="eyebrow">react-native-drax</p>
       <Heading as="h1">
-        Drag and drop for <span className="hero-nowrap">React Native</span>. Done right.
+        Drag and drop for <span className="hero-nowrap">React Native</span>.{' '}
+        <span className="hero-nowrap">Done right.</span>
       </Heading>
       <p className="hero-lead">
         react-native-drax is a drag and drop library for React Native: sortable
