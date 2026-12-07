@@ -1,37 +1,40 @@
 import { Platform } from 'react-native';
+import { measure } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
-import { runOnJS } from 'react-native-worklets';
+import { runOnJS, runOnUI } from 'react-native-worklets';
 
 import { useDraxPanGesture } from '../compat';
-import { computeAbsolutePositionWorklet, hitTestWorklet } from '../math';
+import { computeAbsolutePositionWorklet, computeGrabOffsetWorklet, hitTestWorklet } from '../math';
 import type { Position } from '../types';
-import { useDraxContext } from './useDraxContext';
+import { useDraxInternalContext } from './useDraxContext';
 
 /**
  * Creates a Pan gesture for a draggable DraxView.
- * Hit-testing runs entirely on the UI thread — zero runOnJS per frame
- * unless the receiver changes.
+ * Hit-testing runs entirely on the UI thread. It hops to JS when the receiver
+ * or the monitor set changes. Otherwise it hops only while JS reports that
+ * continuous updates are needed, with at most one such hop in flight.
  *
- * On RNGH v3, `enabledSV` and `longPressDelaySV` are SharedValues that
- * reconfigure the native gesture handler on the UI thread — zero JS bridge.
- * On RNGH v2, they are mirrored to plain values with gesture recreation on change.
+ * `enabled` and `longPressDelay` are plain values so the gesture config built
+ * in the render where they change already carries them (#267).
  */
 export const useDragGesture = (
   id: string,
   viewSpatialIndexSV: SharedValue<number>,
-  enabledSV: SharedValue<boolean>,
-  longPressDelaySV: SharedValue<number>,
+  enabled: boolean,
+  longPressDelay: number,
   lockDragXPosition?: boolean,
   lockDragYPosition?: boolean,
   dragBoundsSV?: SharedValue<{ x: number; y: number; width: number; height: number } | null>,
   dragActivationFailOffset?: number,
-  scrollHorizontal?: boolean
+  scrollHorizontal?: boolean,
+  handleOffsetSV?: SharedValue<Position>
 ) => {
   const {
     draggedIdSV,
     receiverIdSV,
     rejectedReceiverIdSV,
     dragPhaseSV,
+    hoverReadySV,
     hoverPositionSV,
     dragAbsolutePositionSV,
     spatialIndexSV,
@@ -39,28 +42,61 @@ export const useDragGesture = (
     grabOffsetSV,
     startPositionSV,
     rootOffsetSV,
+    rootViewRef,
+    needsUpdatesSV,
+    jsPendingSV,
+    lastMonitorKeySV,
+    skippedSV,
     handleDragStart,
     handleReceiverChange,
     handleDragEnd,
-  } = useDraxContext();
+  } = useDraxInternalContext();
 
   // On web, RNGH defaults touch-action to 'none' which blocks native scroll.
   // Allow the scroll direction so users can scroll before long-press activates.
-  // SortableContainer freezes the scroll container when drag starts.
+  // SortableContainer freezes the scroll container when drag starts, and
+  // handleDragStart cancels the browser's touch scroll (setWebTouchScrollBlocked).
+  // With no long-press the drag activates on the first move, too late to
+  // cancel that move's scroll, so it gets 'none' (any move drags anyway).
+  // Only an enabled gesture: receivers/monitors also default to delay 0, and
+  // 'none' on them would block scroll of the lists/pages inside them.
   //
   // Priority: lockDragYPosition (explicit axis lock → pan-x) > scrollHorizontal
   // (hint from SortableItem for horizontal lists without axis lock) > default pan-y.
   const touchAction = Platform.OS === 'web'
-    ? ((lockDragYPosition || scrollHorizontal) ? 'pan-x' : 'pan-y')
+    ? (enabled && longPressDelay <= 0 ? 'none' : (lockDragYPosition || scrollHorizontal) ? 'pan-x' : 'pan-y')
     : undefined;
 
   const failOffset = dragActivationFailOffset !== undefined
     ? [-dragActivationFailOffset, dragActivationFailOffset] as [number, number]
     : undefined;
 
+  const continuousHop = (...args: Parameters<typeof handleReceiverChange>) => {
+    handleReceiverChange(...args);
+    runOnUI(endContinuousHop)();
+  };
+  // Ends a continuous hop on the UI thread: resend the latest state once if
+  // updates were skipped while it was in flight, else allow the next hop.
+  const endContinuousHop = () => {
+    'worklet';
+    if (skippedSV.value) {
+      skippedSV.value = false;
+      const receiverId = receiverIdSV.value;
+      const monitorKey = lastMonitorKeySV.value;
+      runOnJS(continuousHop)(
+        receiverId,
+        receiverId,
+        dragAbsolutePositionSV.value,
+        monitorKey ? monitorKey.split('|') : []
+      );
+    } else {
+      jsPendingSV.value = false;
+    }
+  };
+
   const gesture = useDraxPanGesture({
-    enabledSV,
-    longPressDelaySV,
+    enabled,
+    longPressDelay,
     maxPointers: 1,
     shouldCancelWhenOutside: false,
     touchAction,
@@ -68,6 +104,16 @@ export const useDragGesture = (
     failOffsetY: failOffset,
     onActivate: (event) => {
       'worklet';
+
+      // Re-measure the root view on drag start in case DraxProvider is nested
+      // inside an outer ScrollView/FlatList that has scrolled since onLayout.
+      // On web, measure() uses getBoundingClientRect (viewport coords, same
+      // space as event.absoluteX/Y). The offset is refreshed only here, so an
+      // outer scroll during the drag still drifts the hover.
+      const measuredRoot = measure(rootViewRef);
+      if (measuredRoot) {
+        rootOffsetSV.value = { x: measuredRoot.pageX, y: measuredRoot.pageY };
+      }
 
       // Convert screen-absolute touch to root-view-relative
       const rootOffset = rootOffsetSV.value;
@@ -78,16 +124,26 @@ export const useDragGesture = (
       // event.x/y = touch relative to the view's bounds (accounts for transforms).
       // This is more accurate than the spatial index for sortable items where
       // permanent shifts move views via CSS transform without updating layout.
+      // With a drag handle, event.x/y is relative to the DraxHandle, so add the
+      // handle's offset within the DraxView.
+      const grabOffset = computeGrabOffsetWorklet(
+        { x: event.x, y: event.y },
+        handleOffsetSV ? handleOffsetSV.value : { x: 0, y: 0 }
+      );
       const viewAbsPos: Position = {
-        x: rootRelX - event.x,
-        y: rootRelY - event.y,
+        x: rootRelX - grabOffset.x,
+        y: rootRelY - grabOffset.y,
       };
+      const spatialIndex = viewSpatialIndexSV.value;
+      const entries = spatialIndexSV.value;
 
-      // Grab offset = touch position within the view
-      const grabOffset: Position = {
-        x: event.x,
-        y: event.y,
-      };
+      // A drag still snapping is superseded: handleDragStart finalizes it,
+      // and its deferred clear must leave this drag's state alone. Start
+      // from the idle state, like any drag (HoverLayer sets ready/dragging).
+      if (dragPhaseSV.value === 'releasing') {
+        dragPhaseSV.value = 'idle';
+        hoverReadySV.value = false;
+      }
 
       // Store shared state (all positions in root-relative space).
       // DO NOT set dragPhaseSV here — it's set by HoverLayer's useLayoutEffect
@@ -105,8 +161,7 @@ export const useDragGesture = (
       // Clamp to drag bounds if specified
       if (dragBoundsSV?.value) {
         const b = dragBoundsSV.value;
-        const entries = spatialIndexSV.value;
-        const viewEntry = entries[viewSpatialIndexSV.value];
+        const viewEntry = entries[spatialIndex];
         const vw = viewEntry ? viewEntry.width : 0;
         const vh = viewEntry ? viewEntry.height : 0;
         hoverX = Math.max(b.x, Math.min(b.x + b.width - vw, hoverX));
@@ -118,6 +173,11 @@ export const useDragGesture = (
       // Reset receiver and rejection cache
       receiverIdSV.value = '';
       rejectedReceiverIdSV.value = '';
+      // Until JS answers, hop on every update as if continuous updates are needed.
+      needsUpdatesSV.value = true;
+      jsPendingSV.value = false;
+      skippedSV.value = false;
+      lastMonitorKeySV.value = '';
 
       // Bounce to JS for callback dispatch + hover content setup
       runOnJS(handleDragStart)(
@@ -128,6 +188,10 @@ export const useDragGesture = (
     },
     onUpdate: (event) => {
       'worklet';
+
+      // Released already: this view unregistered mid-drag and the drag was
+      // cancelled (handleViewUnregister), or another view's drag took over.
+      if (draggedIdSV.value !== id || dragPhaseSV.value === 'releasing') return;
 
       // Convert screen-absolute touch to root-view-relative
       const rootOffset = rootOffsetSV.value;
@@ -166,6 +230,7 @@ export const useDragGesture = (
 
       // Hit-test at the center of the hover view (not at the raw finger position)
       // so that receiving activates when the dragged item visually overlaps the receiver.
+      // Receivers with collisionAlgorithm 'touch' test the finger (rootRelPos) instead.
       const viewEntry = entries[spatialIndex];
       const hitTestPos: Position = {
         x: hoverX + (viewEntry ? viewEntry.width / 2 : 0),
@@ -178,7 +243,8 @@ export const useDragGesture = (
         entries,
         scrollOffsetsSV.value,
         id,
-        viewEntry ? { width: viewEntry.width, height: viewEntry.height } : undefined
+        viewEntry ? { width: viewEntry.width, height: viewEntry.height } : undefined,
+        rootRelPos
       );
 
       // Skip the rejected receiver — don't set it in receiverIdSV and don't
@@ -193,24 +259,55 @@ export const useDragGesture = (
         rejectedReceiverIdSV.value = '';
       }
 
-      // Always bounce to JS for callback dispatch.
-      // handleReceiverChange safely handles same-receiver calls (skips exit/enter)
-      // and dispatches continuous callbacks (onDrag, onDragOver, onReceiveDragOver)
-      // plus monitor position updates for slot detection.
+      // Bounce to JS for callback dispatch. A receiver or monitor set change always
+      // hops (enter/exit). Otherwise hop only if JS said the current state needs
+      // continuous callbacks (onDrag, onDragOver, onReceiveDragOver, monitors), and
+      // only if the previous such hop has run, so the JS queue stays bounded and a
+      // drop is never queued behind a backlog of stale updates.
       const oldReceiver = receiverIdSV.value;
       const receiverChanged = candidateReceiverId !== oldReceiver;
       if (receiverChanged) {
         receiverIdSV.value = candidateReceiverId;
       }
-      runOnJS(handleReceiverChange)(
-        oldReceiver,
-        candidateReceiverId,
-        hitTestPos,
-        result.monitorIds
-      );
+      const monitorKey = result.monitorIds.join('|');
+      const monitorsChanged = monitorKey !== lastMonitorKeySV.value;
+      if (monitorsChanged) {
+        lastMonitorKeySV.value = monitorKey;
+      }
+      if (receiverChanged || monitorsChanged) {
+        runOnJS(handleReceiverChange)(
+          oldReceiver,
+          candidateReceiverId,
+          hitTestPos,
+          result.monitorIds
+        );
+      } else if (needsUpdatesSV.value) {
+        if (jsPendingSV.value) {
+          skippedSV.value = true;
+        } else {
+          jsPendingSV.value = true;
+          runOnJS(continuousHop)(
+            oldReceiver,
+            candidateReceiverId,
+            hitTestPos,
+            result.monitorIds
+          );
+        }
+      }
     },
-    onDeactivate: (_event) => {
+    onDeactivate: (event, didSucceed) => {
       'worklet';
+
+      // A cancelled gesture is not a drop: onFinalize runs the cancel path.
+      if (!didSucceed) return;
+      // Already released (see onUpdate).
+      if (draggedIdSV.value !== id || dragPhaseSV.value === 'releasing') return;
+
+      // Root-relative finger position at release
+      const touchPos: Position = {
+        x: event.absoluteX - rootOffsetSV.value.x,
+        y: event.absoluteY - rootOffsetSV.value.y,
+      };
 
       const currentDraggedId = draggedIdSV.value;
       const currentReceiverId = receiverIdSV.value;
@@ -228,26 +325,42 @@ export const useDragGesture = (
         deactivateEntries,
         scrollOffsetsSV.value,
         id,
-        finalDims
+        finalDims,
+        touchPos
       );
 
       // Set phase and clear receiver on UI thread so useAnimatedStyle
       // re-evaluates immediately (receiver style clears instantly).
       dragPhaseSV.value = 'releasing';
       receiverIdSV.value = '';
+      skippedSV.value = false;
+
+      // Continuous callbacks see the release position before the drop (FIFO).
+      if (needsUpdatesSV.value) {
+        runOnJS(handleReceiverChange)(
+          currentReceiverId,
+          currentReceiverId,
+          dragAbsolutePositionSV.value,
+          finalHitResult.monitorIds
+        );
+      }
 
       // Bounce to JS for end callbacks + snap animation
-      runOnJS(handleDragEnd)(currentDraggedId, currentReceiverId, false, finalHitResult.monitorIds);
+      runOnJS(handleDragEnd)(currentDraggedId, currentReceiverId, false, finalHitResult.monitorIds, touchPos);
     },
-    onFinalize: (_event, didSucceed) => {
+    onFinalize: (event, didSucceed) => {
       'worklet';
 
       // If gesture was cancelled (not ended normally).
       // Check draggedIdSV (set in onActivate) instead of dragPhaseSV
       // because phase is now set later in handleDragStart via runOnUI.
-      if (!didSucceed && draggedIdSV.value !== '') {
+      if (!didSucceed && draggedIdSV.value === id && dragPhaseSV.value !== 'releasing') {
         const currentDraggedId = draggedIdSV.value;
         const currentReceiverId = receiverIdSV.value;
+        const touchPos: Position = {
+          x: event.absoluteX - rootOffsetSV.value.x,
+          y: event.absoluteY - rootOffsetSV.value.y,
+        };
 
         const viewEntryCancel = spatialIndexSV.value[viewSpatialIndexSV.value];
         const cancelDims = viewEntryCancel
@@ -258,13 +371,15 @@ export const useDragGesture = (
           spatialIndexSV.value,
           scrollOffsetsSV.value,
           id,
-          cancelDims
+          cancelDims,
+          touchPos
         );
 
         dragPhaseSV.value = 'releasing';
         receiverIdSV.value = '';
+        skippedSV.value = false;
 
-        runOnJS(handleDragEnd)(currentDraggedId, currentReceiverId, true, finalHitResult.monitorIds);
+        runOnJS(handleDragEnd)(currentDraggedId, currentReceiverId, true, finalHitResult.monitorIds, touchPos);
       }
     },
   });

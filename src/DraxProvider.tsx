@@ -1,10 +1,10 @@
-import type { ReactNode, RefObject } from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import type { HostInstance } from 'react-native';
+import type { ComponentRef, ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useSharedValue } from 'react-native-reanimated';
+import { useAnimatedRef, useSharedValue } from 'react-native-reanimated';
 
 import { DebugOverlay } from './DebugOverlay';
+import type { DraxInternalContextValue } from './DraxContext';
 import { DraxContext } from './DraxContext';
 import type { FlattenedHoverStyles } from './HoverLayer';
 import { HoverLayer } from './HoverLayer';
@@ -12,10 +12,10 @@ import { useCallbackDispatch } from './hooks/useCallbackDispatch';
 import { useSpatialIndex } from './hooks/useSpatialIndex';
 import type {
   DragPhase,
-  DraxContextValue,
   DraxProviderProps,
   Position,
 } from './types';
+import { setWebTouchScrollBlocked } from './webTouchScroll';
 
 export const DraxProvider = ({
   style = styles.provider,
@@ -52,11 +52,18 @@ export const DraxProvider = ({
   // Animated dimensions for hover content during cross-container transfer.
   // x = width, y = height. {0,0} = no constraint (natural size).
   const hoverDimsSV = useSharedValue<Position>({ x: 0, y: 0 });
+  // Receiver-hop dedupe + backpressure (see useDragGesture onUpdate).
+  const needsUpdatesSV = useSharedValue(true);
+  const jsPendingSV = useSharedValue(false);
+  const lastMonitorKeySV = useSharedValue('');
+  const skippedSV = useSharedValue(false);
 
   // ── Dropped items tracking ─────────────────────────────────────────
   const droppedItemsRef = useRef<Map<string, Set<string>>>(new Map());
 
   // ── Spatial index + registry ───────────────────────────────────────
+  // Ends a drag whose dragged view unregisters (set below, after dispatch).
+  const onBeforeUnregisterRef = useRef<(id: string) => void>(() => {});
   const {
     spatialIndexSV,
     scrollOffsetsSV,
@@ -66,7 +73,7 @@ export const DraxProvider = ({
     updateScrollOffset,
     updateViewProps,
     getViewEntry,
-  } = useSpatialIndex();
+  } = useSpatialIndex(onBeforeUnregisterRef);
 
   // ── Hover content (ref-based to avoid provider re-renders) ─────────
   // Store content in a ref so changing it doesn't re-render the entire tree.
@@ -83,7 +90,7 @@ export const DraxProvider = ({
   }, []);
 
   // ── Callback dispatch ──────────────────────────────────────────────
-  const { handleDragStart, handleReceiverChange, handleDragEnd } =
+  const { handleDragStart, handleReceiverChange, handleDragEnd, handleViewUnregister } =
     useCallbackDispatch({
       getViewEntry,
       spatialIndexSV,
@@ -95,6 +102,7 @@ export const DraxProvider = ({
       hoverPositionSV,
       grabOffsetSV,
       startPositionSV,
+      needsUpdatesSV,
       setHoverContent,
       hoverReadySV,
       hoverClearDeferredRef,
@@ -104,12 +112,13 @@ export const DraxProvider = ({
       onProviderDragEnd,
       droppedItemsRef,
     });
+  onBeforeUnregisterRef.current = handleViewUnregister;
+  // A drag in flight at unmount never reaches handleDragEnd. draggedIdSV is
+  // this provider's scroll-block owner (see useCallbackDispatch).
+  useEffect(() => () => setWebTouchScrollBlocked(draggedIdSV, false), [draggedIdSV]);
 
   // ── Root view ref ──────────────────────────────────────────────────
-  const rootViewRef = useRef<HostInstance>(null);
-  const setRootViewRef = (ref: HostInstance | null) => {
-    rootViewRef.current = ref;
-  };
+  const rootViewRef = useAnimatedRef<ComponentRef<typeof View>>();
 
   // Measure root view's screen position on layout
   const handleRootLayout = useCallback(() => {
@@ -120,10 +129,10 @@ export const DraxProvider = ({
           rootOffsetSV.value = { x: pageX, y: pageY };
         });
     }
-  }, [rootOffsetSV]);
+  }, [rootOffsetSV, rootViewRef]);
 
   // ── Stable context value ───────────────────────────────────────────
-  const contextValue = useMemo<DraxContextValue>(
+  const contextValue = useMemo<DraxInternalContextValue>(
     () => ({
       // SharedValues
       draggedIdSV,
@@ -140,6 +149,10 @@ export const DraxProvider = ({
       hoverReadySV,
       hoverClearDeferredRef,
       hoverDimsSV,
+      needsUpdatesSV,
+      jsPendingSV,
+      lastMonitorKeySV,
+      skippedSV,
 
       // Registry methods
       registerView,
@@ -178,6 +191,10 @@ export const DraxProvider = ({
       hoverReadySV,
       hoverClearDeferredRef,
       hoverDimsSV,
+      needsUpdatesSV,
+      jsPendingSV,
+      lastMonitorKeySV,
+      skippedSV,
       registerView,
       unregisterView,
       updateMeasurements,
@@ -189,12 +206,13 @@ export const DraxProvider = ({
       handleDragEnd,
       setHoverContent,
       droppedItemsRef,
+      rootViewRef,
     ]
   );
 
   return (
     <DraxContext value={contextValue}>
-      <View style={style} ref={setRootViewRef} onLayout={handleRootLayout} collapsable={false}>
+      <View style={style} ref={rootViewRef} onLayout={handleRootLayout} collapsable={false}>
         {children}
         {debug && (
           <DebugOverlay

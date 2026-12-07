@@ -12,16 +12,18 @@ import { SortableContainer } from './SortableContainer';
 import { SortableItem } from './SortableItem';
 import type { EntryOrExitLayoutType } from 'react-native-reanimated';
 import type {
+  DraxAutoScrollProps,
   DraxViewProps,
   SortableAnimationConfig,
   SortableDragEndEvent,
+  SortableExternalDropEvent,
   SortableDragPositionChangeEvent,
   SortableDragStartEvent,
   SortableReorderEvent,
   SortableReorderStrategy,
 } from './types';
 
-export interface DraxListProps<T> {
+export interface DraxListProps<T> extends DraxAutoScrollProps {
   /**
    * List component to render. Any component that accepts `data`, `renderItem`,
    * and `keyExtractor` props (FlatList, FlashList, LegendList, etc.).
@@ -46,6 +48,9 @@ export interface DraxListProps<T> {
   /** Style applied to all non-dragged items while a drag is active.
    *  Use for dimming/scaling inactive items (e.g., `{ opacity: 0.5 }`). */
   inactiveItemStyle?: ViewStyle;
+  /** Style of the dragged item's in-list placeholder while its hover copy moves.
+   *  Replaces the default. Use `{ opacity: 0.2 }` for a faint placeholder. @default { opacity: 0 } */
+  draggedItemStyle?: StyleProp<ViewStyle>;
   /** Reanimated layout animation for items entering the list (e.g., `FadeIn`). */
   itemEntering?: EntryOrExitLayoutType;
   /** Reanimated layout animation for items exiting the list (e.g., `FadeOut`). */
@@ -68,6 +73,10 @@ export interface DraxListProps<T> {
   onDragPositionChange?: (event: SortableDragPositionChangeEvent<T>) => void;
   /** Callback when drag ends */
   onDragEnd?: (event: SortableDragEndEvent<T>) => void;
+  /** Auto-scroll for foreign drags. See `useSortableList`. @default true */
+  autoScrollForeignDrags?: boolean;
+  /** Opt-in. Called when a foreign view is dropped inside the list. See `useSortableList`. */
+  onExternalDrop?: (event: SortableExternalDropEvent) => void;
 }
 
 /**
@@ -93,8 +102,16 @@ export const DraxList = <T,>({
   reorderStrategy,
   longPressDelay,
   lockToMainAxis,
+  autoScrollEnabled,
+  autoScrollIntervalLength,
+  autoScrollInitialDelay,
+  autoScrollJumpRatio,
+  autoScrollBackThreshold,
+  autoScrollForwardThreshold,
+  autoScrollForeignDrags,
   animationConfig,
   inactiveItemStyle,
+  draggedItemStyle,
   itemEntering,
   itemExiting,
   itemDraxViewProps,
@@ -103,6 +120,7 @@ export const DraxList = <T,>({
   onDragStart,
   onDragPositionChange,
   onDragEnd,
+  onExternalDrop,
   style,
   horizontal,
   numColumns,
@@ -121,13 +139,22 @@ export const DraxList = <T,>({
     reorderStrategy,
     longPressDelay,
     lockToMainAxis,
+    autoScrollEnabled,
+    autoScrollIntervalLength,
+    autoScrollInitialDelay,
+    autoScrollJumpRatio,
+    autoScrollBackThreshold,
+    autoScrollForwardThreshold,
+    autoScrollForeignDrags,
     animationConfig,
     inactiveItemStyle,
+    draggedItemStyle,
     itemEntering,
     itemExiting,
     onDragStart,
     onDragPositionChange,
     onDragEnd,
+    onExternalDrop,
   });
 
   const listRef = useRef<FlatList<T>>(null);

@@ -1,13 +1,16 @@
 # react-native-drax
 
-Drag-and-drop framework for React Native (iOS, Android, Web). v1.0.0 — major rewrite.
+Drag-and-drop framework for React Native (iOS, Android, Web). Current package version 1.1.0 (the 1.x line is the Reanimated 4 rewrite of the old 0.x API).
 
 ## Architecture
 
 - **UI-thread-first**: spatial index worklet for hit-testing, SharedValues split by update frequency. We need to use the UI thread as much as possible.
-- **Reanimated 4 + Gesture Handler 3** (beta)
+- **Reanimated 4 + react-native-worklets + Gesture Handler 3** (GH v2 also supported via `src/compat`)
+- Peer ranges: React >=19.0.0, React Native >=0.78.0 (New Architecture), Reanimated ^4.0.0, Gesture Handler >=2.0.0, react-native-worklets >=0.3.0 (optional peer via `peerDependenciesMeta`: `src` imports `runOnJS`/`runOnUI` from it, and Reanimated 4 already requires it).
 - Single `HoverLayer`, per-view gesture handlers
+- Pan `enabled` / `activateAfterLongPress` are passed to RNGH as plain values from the `draggable` / `longPressDelay` props, not SharedValues (#267). A SharedValue written in an effect is stale when RNGH's config effect reads it on the JS thread (Reanimated `getSync` runs before the async set lands), so the first touch after `draggable` false→true missed. RNGH resends the full config in the same commit when a plain value changes.
 - Latest React features.
+- **Web touch-action**: draggables keep `touch-action: pan-y` (`pan-x` with `lockDragYPosition`/`scrollHorizontal`) so a swipe before the long-press scrolls. Chromium took the first move after activation as a scroll and sent `pointercancel` (pointerdown, 2 moves, cancel), so touch drags never started; iOS Safari on the simulator dragged anyway. `handleDragStart` adds a non-passive window `touchmove` listener that calls `preventDefault` (`setWebTouchScrollBlocked` in `src/webTouchScroll.ts`); `handleDragEnd` and `DraxProvider` unmount remove it. Added mid-sequence it still works: with a long-press, activation happens on the timer before the first touchmove leaves the slop (Chromium sends none within it), and Chromium then dispatches touchmoves as cancelable. With `longPressDelay` 0 (the `DraxView` default) the drag activates inside the first out-of-slop pointermove, and that move's touchmove is already uncancelable, so `useDragGesture` uses `touch-action: none` there. Only for an enabled gesture: receivers, monitors and `SortableContainer` also have delay 0 and keep `pan-y` (RNGH 2.33/3.3 web already apply the default touch-action to a disabled handler, so this is defensive). `touch-action: none` on every draggable (cb2b169) was dropped: a full-width sortable list could not be touch-scrolled. Repro: headless Chrome over CDP with `Emulation.setTouchEmulationEnabled` + `Input.dispatchTouchEvent` (a hold, then moves). The block is per provider (an owner Set keyed by the provider's `draggedIdSV`): the listener stays while any provider has a drag, and a second release is a no-op. Nothing resets drag state when the dragged view unregisters mid-drag (a virtualized row), so `handleDragEnd` may never run; a passive window `touchstart` with one touch (a new sequence, so no touch drag is left) clears every owner. Not `touchend`: touch events keep the original target, and once it is removed from the DOM they no longer bubble to window. Tests: `useCallbackDispatch web touch scroll`, `DraxProvider web touch scroll` and `useDragGesture web touch-action`.
 
 
 ## Sortable Architecture
@@ -19,7 +22,31 @@ Drag-and-drop framework for React Native (iOS, Android, Web). v1.0.0 — major r
 - Map-based measurements (keyed by item key) instead of array-indexed
 - Supports insert + swap reorder strategies
 - Drop indicator support: `SortableContainer` tracks target position via SharedValues, renders indicator at insertion point
+- **JS mirrors**: `shiftsJSRef` / `scrollPositionJSRef` in `_internal` mirror `shiftsRef` / `scrollPosition` for JS-thread reads (e.g. `SortableItem` `onMeasure`). A JS `.value =` write reaches the UI thread asynchronously, so a JS `.value` read can be stale and warns during render (#249). Set the mirror next to every JS-side shifts write, including before `runOnUI` blocks.
 - **Data ownership**: Library commits reorders internally via `commitReorder`. `onReorder` is a notification — parent stores data but library already committed it. When parent echoes data back, useLayoutEffect detects the match and skips (no double-render).
+- **Flush after a cancelled drag is deferred a frame** (`resetDraggedItem` → `requestAnimationFrame(flushIfReady)`). A new drag's `handleDragStart` finalizes the previous drag synchronously, before its `onMonitorDragStart` fills `pendingOrderRef`; a sync flush there swaps `stableData` under the new drag (wrong start index). Test: `SortableContainer.dragRace.test.tsx` › rapid drags with a controlled parent (#334 F1). The rAF alone is not enough: a drag that holds still gets no monitor update, so `pendingOrderRef` stays empty. `SortableItem`'s `onDragStart` (sync in `handleDragStart`) sets `_internal.dragActiveRef`, `finalizeDrag` clears it, and `flushIfReady` bails while it is set.
+- **Source row unmounted mid-drag** (virtualized list scrolled by autoscroll): the gesture dies with the view on iOS (no `onDeactivate`/`onFinalize` reaches JS) and may outlive it elsewhere, and `handleDragEnd` for an unregistered id can only reset state (no `onDragEnd`/monitor end/snap/`finalizeDrag`). So the provider ends the drag when the view unregisters: `useSpatialIndex`'s deferred unregister calls `onBeforeUnregisterRef` (DraxProvider points it at `useCallbackDispatch`'s `handleViewUnregister`) while the entry still exists. If it is the dragged view (`draggedIdSV`, `dragEndedRef` false), it sets phase `releasing` + clears the receiver on UI and runs `handleDragEnd(id, receiver, cancelled=true)`, like a system cancel: the list restores its start order and stops autoscroll, the hover snaps back, `onSnapEnd` → `finalizeDrag` clears `dragActiveRef`. `useDragGesture` ignores `onUpdate`/`onDeactivate`/`onFinalize` once `draggedIdSV !== id` or the phase is `releasing`, so a surviving gesture cannot move or re-end it. Real-touch repro (#363 review): 80 rows, `windowSize` 2: before, drag 1 got no end, the hover froze, autoscroll ran on and a drag 2 started right after committed nothing. Tests: `SortableContainer.dragRace.test.tsx` › cancels the drag at once when its row unmounts mid-drag, `hooks/__tests__/useSpatialIndex.unregister.test.ts`.
+- `finalizeDrag` reaches `SortableItem` through `_internal.onItemSnapEndRef` (stable ref, read at call time). `_internal` is rebuilt every render, so a plain property captured at render goes stale when the list owner re-renders mid-drag (#236/#296).
+- **Row measurements vs shift transforms (#347)**: any SortableItem re-render re-runs DraxView's register effect (inline `onMeasure` → new `measureWithHandler`) and re-measures every row. `measure()` includes the shift as rendered, which lags `shiftsJSRef` (mid-animation, or right after a drop's flush), and `computeItemGap` (row 1 y − row 0 bottom) turns one bad y into skewed slot boundaries (drop one short, or slot 25 at the next drag's start). So: `isTransformPositioned` (math.ts) counts only an axis whose layout position is 0, so a vertical FlatList row (x 0, y > 0) keeps its measureLayout position; `SortableItem` keeps a key's transform-including measurement while its list has a row drag; otherwise it measures once more 2 frames later (one-shot via `remeasureRef`). A FlatList's (0,0) row still goes through `measure()`, which shows whatever shift is on screen: right after an echo's flush, index-keyed cell 0 still shows the previous row's shift (review of #347: drag 2 read slot 11, rows collapsed). So `DraxView` adds `_layoutX`/`_layoutY` to a transform-detected measurement, and `SortableItem` uses them once `_internal.layoutPositionedRef` is set (some row measured untransformed at a non-zero main-axis position; LegendList rows are all at main-axis layout 0, so it never is). Test: `SortableList.dataChangeDuringDrag.test.tsx` › back-to-back drag after a refetch during the snap and the echo.
+- **Exit undoes the pending move**: when the list's own item leaves a non-board list, `onMonitorDragExit` calls `restoreStartOrder` (same as the cancel path), so a drop outside reorders nothing; re-entry recomputes the slot. Board columns skip it (they transfer through exit). Test: `src/__tests__/SortableContainer.exitUndo.test.tsx`.
+- Jest can render the real sortable hook/container/item with `react-test-renderer`: stub `DraxView`, Reanimated, worklets, and `useDraxContext`. See `src/__tests__/SortableItem.snapEnd.test.tsx`.
+
+### Back-to-Back Drags (#250)
+
+- A drag that activates while the previous one is still `releasing` (snap in flight, or snap ended but its JS callback not run yet) supersedes it. `onActivate` resets `dragPhaseSV` to `idle` and `hoverReadySV` to false.
+- The new `hoverPositionSV` write cancels the snap `withTiming`, so its `finished` callback never fires. `handleDragStart` runs the pending `onSnapComplete` (`pendingSnapCompleteRef`) first, so the previous drag's `finalizeDrag` commits before the new drag touches sortable state. `onSnapComplete` runs at most once.
+- The snap-end clear worklets (`performSnapback`, `finalizeDrag`, and `finalizeTransfer` step 2 on a board) reset `draggedIdSV`, `hoverPositionSV` and the hover content only while the phase is still `releasing`, so they never wipe the new drag. `finalizeTransfer`'s 3-rAF hover clear is skipped by `cleanupGenRef` once the new drag reaches the board monitor, and by the same `releasing` guard for a new drag the board does not monitor (e.g. a DraxView outside the board).
+- A controlled parent also needs #310's flush deferral. Main's `setTimeout(0)` `flushVisualOrder` would otherwise land mid drag 2 and scramble it.
+- `dragActiveRef` (`_internal`): set in `SortableItem` `onDragStart` (sync in `handleDragStart`, after the superseded drag's finalize), cleared in `finalizeDrag`. `flushIfReady` bails while it is set. Since `onReorder` fires at release, a sync echo renders during the snap; drag 1's finalize (run by drag 2's `handleDragStart`) requests the flush in a rAF that can fire before drag 2's first monitor update fills `pendingOrderRef`, so without it the echo lands under drag 2. Test: `controlled parent (#348)` in `SortableContainer.dragRace.test.tsx`.
+- `instantClearSV` is set false in `computeShifts` (the first live shift), not at drag start (`initPendingOrder`). The flush swaps index-keyed cells, so row 0 (layout y 0) is measured via `measure()` with the old row's shift and SortableItem re-measures 2 frames on. A drag starting in those frames used to flip `instantClearSV` and turn the flush's clear into a spring: the re-measure caught row 0 mid-animation and `keep` held it for the drag (first `onDragPositionChange` to the last slot). Seen live ~1 in 6-12 back-to-back drags on the reorderable-list example.
+- Jest harness with explicit UI/JS FIFO queues, real dispatch + gesture worklets + sortable (list and two-column board): `src/__tests__/SortableContainer.dragRace.test.tsx`.
+
+### Virtualized Lists (unmounted rows)
+
+- FlatList/FlashList/LegendList only mount (and measure) rows in their render window. Own-list reorder in a single-column list works from the measured rows alone (0.11 parity): `getSlotFromPosition` checks only measured rows (before the first measured row → that row, past the last → the last), `computeShiftsForOrder` falls back to `computeSparseShifts`, and `getSnapbackTarget` to `makeSparseShift`. A row's shift only depends on the rows that change sides of it, so unmeasured rows outside the moved range cancel out; an unmeasured row inside it counts at the mean measured size. A fully measured list keeps the exact layout path.
+- Still bail out while a row is unmeasured: grids (`numColumns > 1`, slot stays put, shifts undefined) and `getPhantomSnapTarget` (board transfer into a virtualized column snaps to the default target).
+- Inside `getSlotFromPosition` use `slotCount`, not `pending`: there is no local `pending` there, and a bare `pending` would resolve to jest's global. The lib `tsconfig.json` sets `types` without `jest`, so `yarn typecheck` now flags a bare `pending` in `src` (tests are type-checked by `tsconfig.test.json`).
+- Tests: `src/__tests__/virtualizedReorder.test.tsx`.
 
 ### Animation Customization
 
@@ -69,6 +96,15 @@ The composable API (`useSortableList` + `SortableContainer` + `SortableItem`) is
 - No ghost shifts, no effectiveData bypass — both columns reset naturally via useLayoutEffect when parent updates data
 - `SortableContainer` has minimal board awareness: auto-registration + finalizeDrag delegation + drag end guards
 
+## Auto-Scroll
+
+- Props (`DraxAutoScrollProps`, shared by `DraxScrollView`, `useSortableList`, `DraxList`): `autoScrollEnabled` (true), `autoScrollIntervalLength` (250), `autoScrollInitialDelay` (0), `autoScrollJumpRatio` (0.2 of the container/viewport), `autoScrollBackThreshold`/`ForwardThreshold` (0.1/0.9). `DraxList` forwards them to `useSortableList`.
+- Timing lives in `src/autoScrollTimer.ts` (`startAutoScrollTimer`/`stopAutoScrollTimer`): dwell `initialDelay`, then jump and repeat every `intervalLength`. Leaving the band calls stop, so the dwell restarts.
+- `SortableContainer` auto-scrolls and fires `onDragPositionChange` only for its own items. A foreign drag returns early (no slot tracking, drop indicator or autoscroll), except a sortable item from another column of the same board (`boardInternal.columns.has(dragged.parentId)`), which still auto-scrolls. A list whose `_internal.onExternalDrop` is set (#333) also auto-scrolls foreign drags, with no slot tracking. Not `transferState.targetId`: the board monitor may set it after the column monitor in the same dispatch.
+- A board transfer end (`onMonitorDragEnd`/`onMonitorDragDrop` with `transferState.targetId` set) skips `handleInternalDragEnd`, so that early return stops the timer itself; otherwise the target column scrolled on to the end after release (#337 A3).
+- `autoScrollEnabled` false resets the scroll state and stops the timer on the next drag-over, so flipping it mid-scroll stops scrolling. `SortableContainer` stops the timer on unmount.
+- Jest: `src/__tests__/autoScroll.test.tsx` calls `SortableContainer`/`DraxScrollView` as plain functions with React hooks stubbed and reads the monitor handlers off the returned `DraxView` element. `useRef` persists by call order (so a re-render keeps the timer), and `useEffect` callbacks are collected for a mount/unmount check.
+
 ## Drag Handles
 
 - `DraxView` accepts `dragHandle` prop — when true, the gesture is NOT attached to the view's GestureDetector
@@ -83,12 +119,25 @@ The composable API (`useSortableList` + `SortableContainer` + `SortableItem`) is
 - Both checked in `handleReceiverChange` (JS thread). If rejected, receiver is cleared and enter callbacks skipped.
 - Use for max capacity: `acceptsDrag={() => items.length < 5}`
 
+## External Drops (single list)
+
+- Opt-in `onExternalDrop` on `useSortableList` / `DraxList`: fires in `SortableContainer.handleInternalDragEnd` when a foreign view (not this list's item, not a board column item, no active board transfer) is dropped with its drop point inside the container bounds (ratio in [0,1] of `containerMeasurementsRef`). Not on cancel.
+- Drop point: drag end events measure `monitorOffset` (and `dragAbsolutePosition`) from the hover's top-left, while drag-over measures from the hover centre. The drop point is `monitorOffset` + half `dragged.measurements` (the hover centre, as own reorder uses), or the finger (`monitorOffset + dragTouchPosition - dragAbsolutePosition`) when the container's `draxViewProps.collisionAlgorithm` is `'touch'`. Indexing at the top-left gave i instead of i+1 on a cell's right half and skipped drops near the leading edge (#333 scenario 11).
+- `toIndex` is computed at drop time from the drop point + scroll by `SortableContainer.getExternalDropIndex`. All rows measured: a drop past the far main-axis edge of the last row returns data.length first (`getSlotFromPosition` keeps the last row there, so a grid drop under a last-row cell's left half would otherwise insert before it). Then a grid uses `getSlotFromPosition(pos, itemCount)` (explicit slot count, because `pendingOrderRef` is empty for foreign drags), +1 if past the slot item's x midpoint. A list always uses the per-row loop (each row's measured start to the next row's start, +1 past its main-axis midpoint), so hidden (zero-size) rows never take a slot and the index counts them (#351). Range 0..data.length.
+- Some rows unmeasured (a virtualized list only measures mounted rows): only a measured row under the drop decides (lists: also its gap to a measured next row, before a measured first row, after a measured last row). No such row → `onExternalDrop` is not called, rather than reporting a wrong index. Own-drag reorder in a single-column list uses only the measured rows (#375); grids still need every row measured.
+- No phantom slot, no data mutation. While one of the list's rows is the receiver, `openForeignGap` shifts the display rows from `toIndex`'s slot on (`toIndex` from the same point as the drop: the finger on a `'touch'` list, else the hover centre; drag-over has no `dragTouchPosition`, so the finger is the hover centre + `grabOffset` − half `dragged.measurements`; `committedOrder.indexOf(toIndex)`, lists only) by the dragged size + row gap; exit, release and cancel close it (`closeForeignGap`). A drop over a row returns `getForeignGapSnapTarget(toIndex)` from the monitor: the committed position of the first visible row at or after the gap slot (`getGapSlot`, same `order.indexOf` mapping as the gap), or after the last visible row + row gap at the end, as 0.11 (`DraxList.js:298-313`). The monitor return overrides the dragged view's `onDragDrop` and the row's `onReceiveDragDrop`; `containerDraxViewProps.onMonitorDragDrop` still wins. Container receiver, grids, no `onExternalDrop`: default snap.
+- Drag-over for foreign drags: `onMonitorDragOver` returns early for them, after `updateAutoScroll` (which runs before the 5 px jitter gate). They auto-scroll the list unless `autoScrollForeignDrags` is false (#351), with no `onDragPositionChange`, `moveDraggedItem` or drop indicator.
+- Live touch: a foreign view dragged in from above the list crosses its top auto-scroll band (`autoScrollBackThreshold`, delay 0) and the list jumps back `autoScrollJumpRatio` of the viewport before the drop. Coordinates read before the drag are then one jump off: below-last-row drops gave 27/28 instead of 30, and a drop after an insert and a scroll gave 23 instead of 26. Move straight from the source to the target (no interpolated frames in the band), or read positions after the drag. Both cases give the right index then.
+- Tests: `src/__tests__/externalDrop.test.ts` runs the hook + container as plain functions on a mock hook store. The harness predates `react-test-renderer`, which is a devDependency on main since #310 but not on this branch's base.
+
 ## Collision Algorithms
 
 - `DraxView` accepts `collisionAlgorithm` prop: `'center'` (default), `'intersect'`, or `'contain'`
 - `'center'`: hover view center must be inside receiver (default, current behavior)
 - `'intersect'`: any overlap between dragged view and receiver triggers receiving
 - `'contain'`: dragged view must be fully inside receiver
+- `'touch'`: the finger (root-relative touch point) must be inside receiver, wherever the item was grabbed (0.x behavior, #282). `hitTestWorklet` takes an optional `touchPosition`; `useDragGesture` passes `rootRelPos` in `onUpdate` and the release point from the end event in `onDeactivate`/`onFinalize`
+- Drag end events carry `dragTouchPosition` (finger at release, root-relative); `dragAbsolutePosition` at drop stays the hover top-left
 - Algorithm is per-receiver (stored in `SpatialEntry`)
 - Dragged view dimensions passed to `hitTestWorklet` for boundary calculations
 
@@ -119,7 +168,16 @@ The composable API (`useSortableList` + `SortableContainer` + `SortableItem`) is
 - `onDrag` — fires continuously while dragging over empty space (no receiver)
 - `onDragOver` — fires continuously while dragging over the same receiver
 - `onReceiveDragOver` — fires continuously on the receiver while being dragged over
-- All dispatched from `handleReceiverChange` which now fires on every gesture update frame
+- All dispatched from `handleReceiverChange`. The drag worklet hops to it on every receiver or monitor set change (never skipped), otherwise only while JS says continuous updates are needed (`needsUpdatesSV`: monitors, `onDragOver`/`onReceiveDragOver` over a receiver, `onDrag`/provider `onDrag` with none), with at most one such hop in flight (`jsPendingSV`). An update skipped while one is in flight sets `skippedSV`; the hop's `runOnUI` end then resends the latest position once. On release, `onDeactivate` sends one more hop before `handleDragEnd` while `needsUpdatesSV` is true, so the drop sees the release position (#343 B1). Continuous callbacks therefore fire at JS rate, not frame rate (edm 124711: an unbounded per-frame queue made drops wait seconds)
+- `handleReceiverChange` ignores calls from `handleDragEnd` until the next `handleDragStart` (`dragEndedRef`, #336). On device a hop in flight at a cancel (`draggable` flipped false) resent a skipped update after `handleDragEnd`, so `onMonitorDragOver` moved the item after `restoreStartOrder` and `finalizeDrag` committed it. Test: `SortableContainer.dragRace.test.tsx` › late drag updates after a cancelled drag
+- These SVs are internal: `DraxInternalContextValue` in `DraxContext.ts` extends the public `DraxContextValue`; read it with `useDraxInternalContext` (not exported). Do not add internal fields to `DraxContextValue` (public type). Tests that mock `hooks/useDraxContext` and run `useDragGesture` must mock `useDraxInternalContext`
+
+## Event Data
+
+- Built on JS in `useCallbackDispatch.tsx` (`buildDraggedViewData` / `buildReceiverViewData`); unit-tested by calling the hook as a plain function (`src/hooks/__tests__/useCallbackDispatch.test.ts`).
+- `dragged`/`receiver` carry `absoluteMeasurements` (provider-root frame, from the spatial index walk); `dragged.hoverMeasurements` = `hoverPosition` + the dragged view's measured size (hover content is never measured). `dynamicReceptiveCallback` gets `draggedParentId`; `onSnapEnd` `dragged.grabOffset`.
+- `dragged.absoluteMeasurements` / `hoverMeasurements` are filled only when `buildDraggedViewData(..., withFrames)` is true: drag start, drag end, and `handleReceiverChange` frames where the receiver or the monitor set changed. Steady over/drag frames skip them (the spatial index read + parent walk would run every frame for every monitor, e.g. each sortable list).
+- `dragAbsolutePosition` is the hover centre during a drag (hit-test point) but the hover top-left in drop/end events (`handleDragEnd` uses `hoverPositionSV`), so `receiveOffset`/`dragOffset` at drop differ from the last over event.
 
 ## Namespace API
 
@@ -149,7 +207,7 @@ We compete with two libraries. Drax must match or exceed their DX while keeping 
 - 8 hooks for granular control: useDraggable, useDroppable, useSortable, useSortableList, useHorizontalSortable/List, useGridSortable/List
 - Drag styling: onStateChange callback with DraggableState enum (IDLE/DRAGGING/DROPPED) for manual styling. activeStyle on Droppable only. Sortable items have hardcoded shadow + grid scale (NOT configurable)
 - Custom animation via animationFunction worklet (no named presets — docs show copy-paste recipes only)
-- Still on Gesture Handler ≥2.28 (NOT v3 beta), no web support, New Architecture required (≥RN 0.80)
+- Still on Gesture Handler ≥2.28 (NOT v3), no web support, New Architecture required (≥RN 0.80)
 - No cross-container drag, no monitoring views, no UI-thread DnD collision (free-form collision on JS thread), no overlay/portal (items can clip behind siblings)
 - No built-in accessibility (components do NOT spread rest ViewProps — a11y must go on inner children), no reduced motion, no haptic feedback
 - No drop indicators, no named animation presets
@@ -162,6 +220,13 @@ We compete with two libraries. Drax must match or exceed their DX while keeping 
 ## Example App
 
 Expo Router with 11 screens in `example/`. Stack navigation with home screen listing all examples.
+
+### Web embed mode, icons, caching
+
+- `?embed=1` (web only) hides app chrome for nuclearpasta.com iframes (`/reorderable-list?embed=1`, `/color-drag-drop?embed=1`). `components/EmbedMode.tsx`: `EmbedModeProvider` (root `_layout.tsx`) + `useEmbedMode()`. It is stored in sessionStorage (`drax-embed`), so it survives navigation and reloads in the tab; `?embed=0` clears it. Chrome views spread `chromeProps` (`dataSet={{ draxChrome: '1' }}` → `data-drax-chrome`). The static HTML has no query string, so `+html.tsx` runs an inline head script that sets `html[data-embed="1"]` plus CSS that hides `[data-drax-chrome]` before first paint. React reads the flag in an effect (never in the first render, or hydration breaks). New chrome (links, nav) should use `useEmbedMode()` + `chromeProps`.
+- Icons: `components/icons/Icon.tsx` is a subset of MaterialCommunityIcons (`DraxIcons.ttf`, ~3 KB instead of 1.3 MB). Do not import `@expo/vector-icons/MaterialCommunityIcons` in the example. To add a glyph, add it to `components/icons/glyphs.json`, run `node example/scripts/subset-icons.mjs` and commit the TTF and glyphmap. `name` is typed to the subset.
+- Web pages must fit a 375px viewport: rows of chips/buttons need `flexWrap: 'wrap'` (reorderable-list's preset bar overflowed to ~476px). In Chrome mobile emulation an overflow also widens `window.innerWidth`, so compare `document.documentElement.scrollWidth` with the emulated width, not with `innerWidth`. iOS Safari clips the overflow instead of scrolling.
+- `vercel.json` `headers` sets immutable caching for `_expo/static/*` and for `assets/*` files with a 32-hex hash in the name (also `@Nx` variants), under both `/react-native-drax/example/` and `/`. Header sources match the path before rewrites. HTML and unhashed files keep the defaults. Do not add `X-Frame-Options`/`frame-ancestors`, because the site iframes the demo.
 
 ### Running
 
@@ -183,7 +248,7 @@ All interactive elements have `testID` for identification via `ui_describe_all` 
 |--------|---------------|----------|
 | Home | `example-{route}` | `example-color-drag-drop`, `example-drag-handles` |
 | Color Drag/Drop | `color-block-{color}`, `receiving-zone`, `staging-zone`, `*-clear-button` | `color-block-red`, `receiving-zone-clear-button` |
-| Reorderable List | `sortable-item-{letter}`, `sortable-list-container` | `sortable-item-A`, `sortable-item-Z` |
+| Reorderable List | `sortable-item-{letter}`, `sortable-list-container`, `remove-zone` | `sortable-item-A`, `sortable-item-Z` |
 | Reorderable Grid | `grid-tile-{number}`, `sortable-grid-container` | `grid-tile-1`, `grid-tile-30` |
 | Mixed-Size Grid | `mixed-tile-{id}`, `mixed-grid-container` | `mixed-tile-weather`, `mixed-tile-mail` |
 | Drag Handles | `handle-item-{id}`, `drag-handles-container` | `handle-item-item-0` |
@@ -233,6 +298,10 @@ Drax uses `longPressDelay` (default 250ms) before activating drag.
 - Fallback: `ui_swipe` with `duration=5` and `delta=1` via ios-simulator MCP for slow movement that triggers long-press then drag
 - `ui_tap` with duration does long-press but lifts finger — does NOT become a drag
 - For lists: vertical swipe may trigger FlatList scroll instead of drag — ask user if automated approach fails
+- System cancel (e.g. app backgrounded mid-drag) must not drop: RNGH 3.x calls `onDeactivate({canceled:true})` then `onFinalize`. The compat layer passes `didSucceed` to both; `useDragGesture.onDeactivate` returns early on cancel, and `SortableContainer` restores the start order when the end event is `cancelled`.
+- To reproduce a system cancel on the simulator: hold a drag (no Up), press Argent `button home`, wait ≥2s, then send Up. On the iOS 27 simulator, an Up sent less than ~1s after Home arrived before the app resigned active and RNGH reported a normal END (a real drop).
+- Before the cancel fix, a cancelled list drag committed the reorder when the app stayed active (drop and cancel both returned the reordered snap target). When the app was backgrounded at the cancel, the list reverted instead (cause not established). Test cancels in the foreground too, not only via Home.
+- In-app cancel without HID: call the item's `GestureDetector.props.gesture.detectorCallbacks.jsEventHandler` (via `debugger-evaluate`) with UNDETERMINED→BEGAN→ACTIVE, updates, then ACTIVE→CANCELLED. RNGH sets `canceled` from the CANCELLED/FAILED state.
 
 
 Other: 
