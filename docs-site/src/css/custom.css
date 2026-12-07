@@ -476,6 +476,59 @@ table td code {
   margin-bottom: 24px;
 }
 
+.hero-nowrap {
+  white-space: nowrap;
+}
+
+/* ── Landing intro / Where to start ──────────────────────────────────── */
+
+.landing-intro {
+  margin: 8px 0 20px;
+}
+
+.landing-intro-heading {
+  font-size: clamp(1.4rem, 3.6vw, 2rem);
+  letter-spacing: -0.03em;
+  margin-bottom: 14px;
+}
+
+.landing-intro .where-to-start-heading {
+  font-family: var(--np-font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--np-muted);
+  margin-bottom: 10px;
+}
+
+.where-to-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.where-to-start a {
+  display: inline-block;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--np-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--np-surface-strong) 68%, transparent);
+  color: var(--np-text);
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.where-to-start a:hover,
+.where-to-start a:focus-visible {
+  border-color: var(--np-line-strong);
+  text-decoration: none;
+}
+
 /* ── Platform Chips ────────────────────────────────────────────────── */
 
 .platform-chips {

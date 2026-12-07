@@ -105,7 +105,7 @@ const config: Config = {
         '@type': 'SoftwareSourceCode',
         name: 'react-native-drax',
         description:
-          'A drag-and-drop framework for React Native supporting sortable lists, grids, cross-container drag, and more.',
+          'A React Native drag and drop library for sortable lists, grids, drag handles and collision detection, with experimental cross-list reorder.',
         codeRepository: 'https://github.com/nuclearpasta/react-native-drax',
         programmingLanguage: 'TypeScript',
         runtimePlatform: 'React Native',
@@ -115,14 +115,16 @@ const config: Config = {
         datePublished: '2025-01-01',
         dateModified: '2026-03-23',
         keywords: [
-          'react-native',
+          'react native drag and drop',
           'drag-and-drop',
-          'sortable',
-          'reorderable',
+          'sortable list',
+          'sortable grid',
+          'reorderable list',
+          'react-native',
           'reanimated',
           'gesture-handler',
         ],
-        author: {
+        maintainer: {
           '@type': 'Organization',
           name: 'NuclearPasta',
           url: 'https://nuclearpasta.com',
