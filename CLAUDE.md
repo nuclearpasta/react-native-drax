@@ -1,6 +1,6 @@
 # react-native-drax
 
-Drag-and-drop framework for React Native (iOS, Android, Web). Current package version 1.1.0 (the 1.x line is the Reanimated 4 rewrite of the old 0.x API).
+Drag-and-drop framework for React Native (iOS, Android, Web). Package version 1.2.0-rc.3 (npm `latest` is 1.1.0; the 1.x line is the Reanimated 4 rewrite of the old 0.x API).
 
 ## Architecture
 
@@ -258,6 +258,15 @@ All interactive elements have `testID` for identification via `ui_describe_all` 
 | Knight Moves | `chess-square-{notation}`, `chess-knight`, `chess-board` | `chess-square-e4`, `chess-knight` |
 | Scrolling | `scroll-item-{n}`, `sum-bucket` | `scroll-item-1`, `sum-bucket` |
 | Stress Test | `stress-item-{id}`, `stress-test-container` | `stress-item-stress-0` |
+
+## Releasing (prereleases)
+
+- Bump `version` in `package.json`, `example/package.json` and `docs-site/package.json` (1.1.0 bumped all three). `yarn install` leaves `yarn.lock` unchanged.
+- The CHANGELOG heading must be exactly `## [X.Y.Z-rc.N] - YYYY-MM-DD`: `.github/workflows/publish.yml` cuts the GitHub release notes with awk on `^## \[VERSION\]`. A hyphenated version publishes with `npm publish --tag next` and `gh release create --prerelease --latest=false` (#362). The rc.3 section covers everything since 1.1.0 (there are no rc.1/rc.2 sections and no `v1.2.0-rc.*` tags; rc.2 went to npm without a tag).
+- An entry must appear once: the #381 web touch note lives under Changed only.
+- No example screen uses `onExternalDrop`, so the foreign-gap/drop and foreign autoscroll smoke runs in a throwaway app (DraxView chip + `DraxList` with `onExternalDrop`). Give that `DraxList` `containerStyle={{ flex: 1 }}`: `style` goes to the inner list, and with only `style={{ flex: 1 }}` the wrapper has no height and the list renders empty (same in 1.1.0).
+- Web touch smoke without a device: Playwright Chromium with `hasTouch`/`isMobile` and CDP `Input.dispatchTouchEvent` (touchStart, hold past `longPressDelay`, touchMoves, touchEnd) drives real touch drags; check `window.scrollY` stays 0 (#381).
+- Argent from the shell: `argent run <tool> --udid <UDID> ...` (e.g. `gesture-custom --events-json '[Down, Move at the same point with delayMs 700, Move to target, Up with delayMs]' --interpolate 12`). `describe` gives normalized coordinates; run the gesture in the background and `screenshot --out` mid-drag for evidence.
 
 ## Docs site versions
 
