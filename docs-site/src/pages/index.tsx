@@ -46,12 +46,15 @@ function HeroSection() {
     <section className="hero-section">
       <p className="eyebrow">react-native-drax</p>
       <Heading as="h1">
-        Drag&#8209;and&#8209;drop for React&nbsp;Native. Done&nbsp;right.
+        Drag and drop for <span className="hero-nowrap">React Native</span>.{' '}
+        <span className="hero-nowrap">Done right.</span>
       </Heading>
       <p className="hero-lead">
-        Sortable lists, grids, cross-container drag, drag handles, collision
-        algorithms, and more. Built on Reanimated&nbsp;4 with a UI-thread-first
-        architecture for smooth 60fps interactions on iOS, Android, and Web.
+        react-native-drax is a drag and drop library for React Native: sortable
+        lists, grids, drag handles and collision detection. It works with
+        FlatList, FlashList and LegendList. Built on Reanimated 4 with a
+        UI-thread-first architecture for smooth 60fps interactions on iOS,
+        Android, and Web.
       </p>
       <ul className="platform-chips" aria-label="Supported platforms">
         {(['iOS', 'Android', 'Web'] as const).map((p) => (
@@ -165,6 +168,34 @@ function App() {
   );
 }`;
 
+const whereToStart = [
+  { label: 'Drag and drop with DraxView', to: '/guides/drag-and-drop' },
+  { label: 'Sortable list', to: '/guides/sortable-list' },
+  { label: 'Sortable grid', to: '/guides/sortable-grid' },
+  { label: 'Kanban-style board (Experimental)', to: '/guides/cross-container-drag' },
+  { label: 'Expo web setup', to: '/guides/web-support#setup-with-expo' },
+];
+
+function LandingIntro() {
+  return (
+    <section className="landing-intro">
+      <Heading as="h2" className="landing-intro-heading">
+        React Native drag and drop for lists, grids and free-form drops
+      </Heading>
+      <Heading as="h3" className="where-to-start-heading">
+        Where to start
+      </Heading>
+      <ul className="where-to-start">
+        {whereToStart.map((item) => (
+          <li key={item.to}>
+            <Link to={item.to}>{item.label}</Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function CodeExamples() {
   return (
     <section>
@@ -219,11 +250,12 @@ function FooterCTA() {
 export default function Home(): JSX.Element {
   return (
     <Layout
-      title="Drag-and-drop for React Native"
-      description="A drag-and-drop framework for React Native with sortable lists, grids, cross-container drag, and more. Built on Reanimated 4."
+      title="React Native Drag and Drop Library"
+      description="Drag and drop for React Native: sortable lists, grids, drag handles, collision modes and experimental cross-list reorder. Reanimated 4, iOS, Android, web."
     >
       <main className="container" style={{ paddingTop: 20, paddingBottom: 40 }}>
         <HeroSection />
+        <LandingIntro />
         <HomepageFeatures />
         <CodeExamples />
         <ComparisonTable />
