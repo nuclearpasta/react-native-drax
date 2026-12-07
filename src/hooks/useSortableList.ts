@@ -1,11 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { runOnUI } from 'react-native-worklets';
 
 import {
   defaultAutoScrollBackThreshold,
   defaultAutoScrollForwardThreshold,
+  defaultAutoScrollInitialDelay,
+  defaultAutoScrollIntervalLength,
   defaultAutoScrollJumpRatio,
   defaultListItemLongPressDelay,
 } from '../params';
@@ -49,17 +52,23 @@ export const useSortableList = <T,>(
     reorderStrategy = 'insert',
     longPressDelay = defaultListItemLongPressDelay,
     lockToMainAxis = false,
+    autoScrollEnabled = true,
+    autoScrollIntervalLength = defaultAutoScrollIntervalLength,
+    autoScrollInitialDelay = defaultAutoScrollInitialDelay,
     autoScrollJumpRatio = defaultAutoScrollJumpRatio,
     autoScrollBackThreshold = defaultAutoScrollBackThreshold,
     autoScrollForwardThreshold = defaultAutoScrollForwardThreshold,
+    autoScrollForeignDrags = true,
     animationConfig = 'default',
     getItemSpan,
     inactiveItemStyle,
+    draggedItemStyle,
     itemEntering,
     itemExiting,
     onDragStart,
     onDragPositionChange,
     onDragEnd,
+    onExternalDrop,
   } = options;
 
   const id = useDraxId(options.id);
@@ -77,6 +86,13 @@ export const useSortableList = <T,>(
    * Written from JS thread during drag, read on UI thread via useAnimatedStyle.
    */
   const shiftsRef = useSharedValue<Record<string, Position>>({});
+  /**
+   * JS-thread mirror of shiftsRef, set next to every JS-side shifts write.
+   * JS reads use this instead of `shiftsRef.value`: a JS `.value =` write is
+   * applied on the UI thread asynchronously, so a JS read can return the
+   * previous value (and warns when it happens during a React render).
+   */
+  const shiftsJSRef = useRef<Record<string, Position>>({});
 
   /**
    * When true, SortableItem applies shifts with duration 0 (instant).
@@ -112,15 +128,26 @@ export const useSortableList = <T,>(
   const itemMeasurements = useRef<Map<string, SortableItemMeasurement>>(
     new Map()
   );
+  const layoutPositionedRef = useRef(false);
   const containerMeasurementsRef = useRef<DraxViewMeasurements | undefined>(
     undefined
   );
   const contentSizeRef = useRef<Position | undefined>(undefined);
   const scrollPosition = useSharedValue<Position>({ x: 0, y: 0 });
+  /** JS-thread mirror of scrollPosition (see shiftsJSRef). */
+  const scrollPositionJSRef = useRef<Position>({ x: 0, y: 0 });
 
   // ── Drag tracking (refs, no re-render) ────────────────────────────
   const draggedDisplayIndexRef = useRef<number | undefined>(undefined);
   const dragStartIndexRef = useRef<number | undefined>(undefined);
+  /** finalizeDrag, registered by SortableContainer. A ref because `_internal`
+   *  is rebuilt every render, so SortableItem must read it at call time. */
+  const onItemSnapEndRef = useRef<(() => void) | undefined>(undefined);
+  /** True from an item's onDragStart until finalizeDrag. Set synchronously
+   *  in handleDragStart, before the first monitor update seeds
+   *  pendingOrderRef (that needs finger movement), so a deferred flush
+   *  never lands under a drag that has not moved yet. */
+  const dragActiveRef = useRef(false);
   /**
    * Pending reorder during drag. Tracks the desired display order
    * as indices into rawData. Updated by moveDraggedItem (ref, not state).
@@ -160,23 +187,31 @@ export const useSortableList = <T,>(
       return rawData.length > 0 ? [...Array(rawData.length).keys()] : [];
     });
 
-    const committedKeys = committedKeyOrderRef.current;
-    if (committedKeys.length > 0 && committedKeys.length === rawData.length) {
-      // Check if new data order matches committed visual order by keys.
-      let matches = true;
-      for (let i = 0; i < rawData.length; i++) {
-        const item = rawData[i];
-        if (item === undefined || keyExtractor(item, i) !== committedKeys[i]) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches) {
-        // Parent accepted our reorder — stableData stays unchanged.
-        // FlatList keeps rendering the original data order; permanent shifts
-        // handle the visual reorder. No Fabric commit → no race → no blink.
+    if (committedKeyOrderRef.current.length > 0 && matchesCommittedKeys(rawData)) {
+      // Parent accepted our reorder — permanent shifts already show this
+      // order. Swap stableData now only if a flush was requested.
+      flushIfReady();
+      return;
+    }
+
+    // A row drag in progress holds indices into the old data. If the data
+    // really changed (its keys, not just the array's identity), drop its
+    // pending move, so finalizeDrag cancels instead of sending onReorder with
+    // the old order mapped onto the new data.
+    const previous = stableDataRef.current;
+    const sameKeys = rawData.length === previous.length && rawData.every(
+      (item, i) => keyExtractor(item, i) === keyExtractor(previous[i]!, i)
+    );
+    if (dragStartIndexRef.current !== undefined) {
+      if (sameKeys) {
+        // A refetch: keep the drag's live shifts (and committed state) so
+        // rows that already slid aside don't jump back under the hover.
+        setStableData(rawData);
         return;
       }
+      pendingOrderRef.current = [];
+      dragStartIndexRef.current = undefined;
+      draggedDisplayIndexRef.current = undefined;
     }
 
     // External data change or initial mount — update stableData and reset.
@@ -189,11 +224,13 @@ export const useSortableList = <T,>(
       // Board-path reorder: hover covers the transition.
       skipShiftsInvalidationRef.current = false;
       instantClearSV.value = true;
+      shiftsJSRef.current = {};
       shiftsRef.value = {};
     } else {
       // External data change: invalidate shifts immediately so the animated
       // style reads zero shifts in the same frame as the Fabric commit.
       shiftsValidSV.value = false;
+      shiftsJSRef.current = {};
       runOnUI(() => {
         'worklet';
         instantClearSV.value = true;
@@ -325,11 +362,9 @@ export const useSortableList = <T,>(
   const applyShifts = (shifts: Record<string, Position> | undefined) => {
     if (!shifts) return;
     const ghosts = ghostShiftsRef.current;
-    if (Object.keys(ghosts).length > 0) {
-      shiftsRef.value = { ...shifts, ...ghosts };
-    } else {
-      shiftsRef.value = shifts;
-    }
+    const next = Object.keys(ghosts).length > 0 ? { ...shifts, ...ghosts } : shifts;
+    shiftsJSRef.current = next;
+    shiftsRef.value = next;
   };
 
   // ── Shift computation ─────────────────────────────────────────────
@@ -366,6 +401,93 @@ export const useSortableList = <T,>(
   };
 
   /**
+   * Virtualized single-column lists: FlatList only mounts (and so measures)
+   * the rows in its render window. These helpers work from the measured rows
+   * alone; they are used only when some row is unmeasured, so a fully
+   * measured list keeps the exact layout math below.
+   */
+  const mainPos = (m: SortableItemMeasurement) => (horizontal ? m.x : m.y);
+  const mainSize = (m: SortableItemMeasurement) => (horizontal ? m.width : m.height);
+
+  /** Row gap from the first two adjacent measured, non-empty rows (else 0). */
+  const computeSparseItemGap = (): number => {
+    for (let i = 0; i + 1 < originalIndexes.length; i++) {
+      const a = getMeasForOrigIdx(originalIndexes[i]!);
+      const b = getMeasForOrigIdx(originalIndexes[i + 1]!);
+      if (a && b && a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0) {
+        return Math.max(0, mainPos(b) - mainPos(a) - mainSize(a));
+      }
+    }
+    return 0;
+  };
+
+  /**
+   * Main-axis shift that moves the row at display slot `i` of `order` from
+   * its FlatList slot to its slot in `order`. Only the rows that change
+   * sides of it count: every other row is before it in both orders (or in
+   * neither), so its size cancels out. That is why unmeasured rows outside
+   * the moved range don't matter. An unmeasured row that does change sides
+   * counts at the mean measured size. Returns undefined for a row that has
+   * no FlatList slot.
+   */
+  const makeSparseShift = (order: number[], phantom?: SortablePhantomSlot) => {
+    const sizes = new Map<number, number>();
+    let total = 0;
+    let measuredCount = 0;
+    for (const origIdx of originalIndexes) {
+      const m = getMeasForOrigIdx(origIdx);
+      if (!m) continue;
+      sizes.set(origIdx, mainSize(m));
+      total += mainSize(m);
+      measuredCount++;
+    }
+    const estimate = measuredCount > 0 ? total / measuredCount : 0;
+    const sizeOf = (origIdx: number) => sizes.get(origIdx) ?? estimate;
+    const gap = computeSparseItemGap();
+
+    // Prefix sums: FlatList (original) layout and the new order.
+    const flatSlot = new Map<number, number>();
+    const flatPrefix: number[] = [0];
+    originalIndexes.forEach((origIdx, p) => {
+      flatSlot.set(origIdx, p);
+      flatPrefix.push(flatPrefix[p]! + sizeOf(origIdx));
+    });
+    const newPrefix: number[] = [0];
+    order.forEach((origIdx, i) => newPrefix.push(newPrefix[i]! + sizeOf(origIdx)));
+    const phantomSize = phantom
+      ? (horizontal ? phantom.width : phantom.height) + gap
+      : 0;
+
+    return (i: number): number | undefined => {
+      const origIdx = order[i];
+      const p = origIdx !== undefined ? flatSlot.get(origIdx) : undefined;
+      if (p === undefined) return undefined;
+      const phantomShift = phantom && phantom.atDisplayIndex <= i ? phantomSize : 0;
+      return newPrefix[i]! - flatPrefix[p]! + gap * (i - p) + phantomShift;
+    };
+  };
+
+  /** Single-column shifts from measured rows only (see makeSparseShift). */
+  const computeSparseShifts = (
+    order: number[],
+    skipIndex?: number,
+    phantom?: SortablePhantomSlot,
+  ): Record<string, Position> => {
+    const shiftAt = makeSparseShift(order, phantom);
+    const newShifts: Record<string, Position> = {};
+    for (let i = 0; i < order.length; i++) {
+      if (skipIndex !== undefined && i === skipIndex) continue;
+      const origIdx = order[i]!;
+      const item = stableData[origIdx];
+      if (item === undefined || !getMeasForOrigIdx(origIdx)) continue;
+      const d = shiftAt(i);
+      if (d === undefined || Math.abs(d) <= 0.5) continue;
+      newShifts[keyExtractor(item, origIdx)] = horizontal ? { x: d, y: 0 } : { x: 0, y: d };
+    }
+    return newShifts;
+  };
+
+  /**
    * Compute shifts for items in the given order. Returns a map of
    * item key → {x, y} shift, or undefined if measurements are missing.
    *
@@ -382,7 +504,7 @@ export const useSortableList = <T,>(
     const measurements = order.map((origIdx) => getMeasForOrigIdx(origIdx));
     const missingShiftIdx = measurements.findIndex((m) => !m);
     if (missingShiftIdx >= 0) {
-      return undefined;
+      return numColumns <= 1 ? computeSparseShifts(order, skipIndex, phantom) : undefined;
     }
 
     const gap = computeItemGap();
@@ -474,13 +596,29 @@ export const useSortableList = <T,>(
     return newShifts;
   };
 
-  /** Compute and apply shifts during drag (skips the invisible dragged item). */
+  /**
+   * Compute and apply shifts during drag. The dragged item is skipped and
+   * keeps its drag-start (committed) shift, so its placeholder holds still
+   * at the slot it was picked up from.
+   */
   const computeShifts = () => {
-    const shifts = computeShiftsForOrder(
-      pendingOrderRef.current,
-      draggedDisplayIndexRef.current,
-      phantomRef.current ?? undefined,
-    );
+    // Live shifts animate. Set here, not at drag start: a flush that just
+    // cleared the shifts instantly must not turn into an animation when a
+    // drag starts in the next frames, or rows are measured mid-animation.
+    instantClearSV.value = false;
+    const pending = pendingOrderRef.current;
+    const dragIdx = draggedDisplayIndexRef.current;
+    const shifts = computeShiftsForOrder(pending, dragIdx, phantomRef.current ?? undefined);
+    const origIdx = dragIdx !== undefined ? pending[dragIdx] : undefined;
+    const item = origIdx !== undefined ? stableData[origIdx] : undefined;
+    if (shifts && origIdx !== undefined && item !== undefined) {
+      const key = keyExtractor(item, origIdx);
+      const held = committedShiftsRef.current[key];
+      if (held) {
+        applyShifts({ ...shifts, [key]: held });
+        return;
+      }
+    }
     applyShifts(shifts);
   };
 
@@ -544,18 +682,48 @@ export const useSortableList = <T,>(
     committedShiftsRef.current = finalShifts ?? {};
   };
 
-  /**
-   * Flush permanent shifts: update stableData to match rawData and clear
-   * shifts. Called after a delay so both the Fabric commit and the shift
-   * clearing are processed on the same UI frame — no visual blink because
-   * items are already at the correct visual positions via permanent shifts.
-   * Restores touch hit testing (FlatList cells at correct Yoga positions).
-   */
   /** Flag: next stableData change should clear shifts via runOnUI */
   const pendingShiftFlushRef = useRef(false);
+  /** Flag: flushVisualOrder was called and has not been applied yet */
+  const flushRequestedRef = useRef(false);
+  const stableDataRef = useRef(stableData);
+  stableDataRef.current = stableData;
 
-  const flushVisualOrder = () => {
+  /** Whether `data` is in the committed visual order, compared by key. */
+  const matchesCommittedKeys = (data: readonly T[]) => {
+    const committedKeys = committedKeyOrderRef.current;
+    if (committedKeys.length !== data.length) return false;
+    for (let i = 0; i < data.length; i++) {
+      const item = data[i];
+      if (item === undefined || keyExtractor(item, i) !== committedKeys[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  /**
+   * Flush permanent shifts: update stableData to match rawData and clear
+   * shifts, so FlatList cells move to their real positions (touch hit
+   * testing, renderItem indexes). Applied only once the parent has echoed
+   * the latest reorder (rawData differs from stableData and is in the
+   * committed key order; an earlier echo is not enough). Uncontrolled
+   * parents never echo, so they keep the committed order and permanent
+   * shifts. Never applied during a drag: pendingOrderRef indexes into
+   * stableData.
+   */
+  const flushIfReady = () => {
+    if (!flushRequestedRef.current) return;
+    if (dragActiveRef.current || pendingOrderRef.current.length > 0) return;
     const currentRawData = rawDataRef.current;
+    if (currentRawData === stableDataRef.current) return;
+    if (
+      committedKeyOrderRef.current.length > 0 &&
+      !matchesCommittedKeys(currentRawData)
+    ) {
+      return;
+    }
+    flushRequestedRef.current = false;
     committedOrderRef.current = [];
     committedKeyOrderRef.current = [];
     committedShiftsRef.current = {};
@@ -566,6 +734,11 @@ export const useSortableList = <T,>(
     // Fabric update, so both land on the same UI frame.
   };
 
+  const flushVisualOrder = () => {
+    flushRequestedRef.current = true;
+    flushIfReady();
+  };
+
   // When flushVisualOrder updates stableData, clear shifts during the
   // same commit phase. The runOnUI worklet and the Fabric commit are
   // both queued from this useLayoutEffect — processed on the same
@@ -574,6 +747,7 @@ export const useSortableList = <T,>(
   useLayoutEffect(() => {
     if (pendingShiftFlushRef.current) {
       pendingShiftFlushRef.current = false;
+      shiftsJSRef.current = {};
       runOnUI(() => {
         'worklet';
         instantClearSV.value = true;
@@ -593,6 +767,12 @@ export const useSortableList = <T,>(
     draggedDisplayIndexRef.current = undefined;
     dragStartIndexRef.current = undefined;
     pendingOrderRef.current = [];
+    // A cancelled drag may have deferred a flush for an echo that
+    // arrived mid-drag; apply it now that the drag is over. Deferred a
+    // frame: when a new drag cancels this one's snap, finalizeDrag runs
+    // inside its handleDragStart, before its onMonitorDragStart fills
+    // pendingOrderRef, so a sync flush would land under the new drag.
+    requestAnimationFrame(flushIfReady);
   };
 
   /**
@@ -605,7 +785,6 @@ export const useSortableList = <T,>(
     pendingOrderRef.current = committed.length > 0
       ? [...committed]
       : [...originalIndexes];
-    instantClearSV.value = false;
   };
 
   /**
@@ -616,6 +795,7 @@ export const useSortableList = <T,>(
     instantClearSV.value = true;
     // Revert to committed shifts from the previous drag (if any).
     // If no previous drag, clears to empty (identity positions).
+    shiftsJSRef.current = committedShiftsRef.current;
     shiftsRef.value = committedShiftsRef.current;
   };
 
@@ -645,6 +825,7 @@ export const useSortableList = <T,>(
     if (shifts !== undefined) {
       applyShifts(shifts);
     } else {
+      shiftsJSRef.current = committedShiftsRef.current;
       shiftsRef.value = committedShiftsRef.current;
     }
     pendingOrderRef.current = [];
@@ -688,8 +869,8 @@ export const useSortableList = <T,>(
 
     if (pending.length === 0) {
       return {
-        x: containerMeasurements.x - scrollPosition.value.x,
-        y: containerMeasurements.y - scrollPosition.value.y,
+        x: containerMeasurements.x - scrollPositionJSRef.current.x,
+        y: containerMeasurements.y - scrollPositionJSRef.current.y,
       };
     }
 
@@ -707,8 +888,8 @@ export const useSortableList = <T,>(
           ? { x: cursor, y: startMeas.y }
           : { x: startMeas.x, y: cursor };
         return {
-          x: containerMeasurements.x + phantomPos.x - scrollPosition.value.x,
-          y: containerMeasurements.y + phantomPos.y - scrollPosition.value.y,
+          x: containerMeasurements.x + phantomPos.x - scrollPositionJSRef.current.x,
+          y: containerMeasurements.y + phantomPos.y - scrollPositionJSRef.current.y,
         };
       }
       const meas = getMeasForOrigIdx(pending[i]!);
@@ -722,8 +903,8 @@ export const useSortableList = <T,>(
       ? { x: cursor, y: startMeas.y }
       : { x: startMeas.x, y: cursor };
     return {
-      x: containerMeasurements.x + phantomPos.x - scrollPosition.value.x,
-      y: containerMeasurements.y + phantomPos.y - scrollPosition.value.y,
+      x: containerMeasurements.x + phantomPos.x - scrollPositionJSRef.current.x,
+      y: containerMeasurements.y + phantomPos.y - scrollPositionJSRef.current.y,
     };
   };
 
@@ -732,9 +913,11 @@ export const useSortableList = <T,>(
    * Used when dragging over empty space (no receiver hit) to determine
    * which slot the dragged item should occupy.
    */
-  const getSlotFromPosition = (contentPos: Position): number => {
-    const pending = pendingOrderRef.current;
-    if (pending.length === 0) return 0;
+  const getSlotFromPosition = (
+    contentPos: Position,
+    slotCount = pendingOrderRef.current.length
+  ): number => {
+    if (slotCount === 0) return 0;
 
     // Use ORIGINAL layout positions for stable slot boundaries.
     // Key insight: slot boundaries must NOT shift when items are reordered
@@ -745,13 +928,27 @@ export const useSortableList = <T,>(
     const measurements = originalIndexes.map((origIdx) => getMeasForOrigIdx(origIdx));
     const missingIdx = measurements.findIndex((m) => !m);
     if (missingIdx >= 0) {
-      return draggedDisplayIndexRef.current ?? 0;
+      if (numColumns > 1) return draggedDisplayIndexRef.current ?? 0;
+      // Virtualized list: only the measured (mounted) rows decide, each at
+      // its own original layout position. Before the first measured row the
+      // slot is that row; past the last measured row, the last one.
+      const sparseGap = computeSparseItemGap();
+      const pos = horizontal ? contentPos.x : contentPos.y;
+      const count = Math.min(measurements.length, slotCount);
+      let last: number | undefined;
+      for (let i = 0; i < count; i++) {
+        const meas = measurements[i];
+        if (!meas) continue;
+        if (pos < mainPos(meas) + mainSize(meas) + sparseGap / 2) return i;
+        last = i;
+      }
+      return last ?? draggedDisplayIndexRef.current ?? 0;
     }
 
     const gap = computeItemGap();
 
-    // Use the shorter of measurements and pending to avoid out-of-bounds access.
-    const itemCount = Math.min(measurements.length, pending.length);
+    // Use the shorter of measurements and slotCount to avoid out-of-bounds access.
+    const itemCount = Math.min(measurements.length, slotCount);
     if (itemCount === 0) return 0;
 
     if (numColumns <= 1) {
@@ -811,7 +1008,7 @@ export const useSortableList = <T,>(
 
       // Direct cell hit
       const owner = cellOwner.get(`${cellRow},${cellCol}`);
-      if (owner !== undefined) return Math.min(owner, pending.length - 1);
+      if (owner !== undefined) return Math.min(owner, slotCount - 1);
 
       // Empty cell — find nearest item by center distance
       let minDist = Infinity;
@@ -827,7 +1024,7 @@ export const useSortableList = <T,>(
           nearest = i;
         }
       }
-      return Math.min(nearest, pending.length - 1);
+      return Math.min(nearest, slotCount - 1);
     } else {
       // ── Uniform grid — find row then column ──
       const firstMeas = measurements[0];
@@ -879,7 +1076,7 @@ export const useSortableList = <T,>(
         targetCol = c;
       }
 
-      return Math.min(targetRow * numColumns + targetCol, pending.length - 1);
+      return Math.min(targetRow * numColumns + targetCol, slotCount - 1);
     }
   };
 
@@ -900,7 +1097,24 @@ export const useSortableList = <T,>(
     // This is the same logic as computeShifts but we only need the
     // position at displayIdx.
     const measurements = pending.map((origIdx) => getMeasForOrigIdx(origIdx));
-    if (measurements.some((m) => !m)) return DraxSnapbackTargetPreset.Default;
+    if (measurements.some((m) => !m)) {
+      // Virtualized single-column list: the dragged row's own FlatList
+      // position plus its shift into the target slot.
+      const draggedOrigIdx = pending[displayIdx];
+      const draggedMeas = draggedOrigIdx !== undefined
+        ? getMeasForOrigIdx(draggedOrigIdx)
+        : undefined;
+      const d = numColumns <= 1 && draggedMeas
+        ? makeSparseShift(pending)(displayIdx)
+        : undefined;
+      if (!draggedMeas || d === undefined) return DraxSnapbackTargetPreset.Default;
+      return {
+        x: containerMeasurements.x + draggedMeas.x + (horizontal ? d : 0)
+          - scrollPositionJSRef.current.x,
+        y: containerMeasurements.y + draggedMeas.y + (horizontal ? 0 : d)
+          - scrollPositionJSRef.current.y,
+      };
+    }
 
     let targetPos: Position;
 
@@ -965,14 +1179,16 @@ export const useSortableList = <T,>(
     }
 
     return {
-      x: containerMeasurements.x + targetPos.x - scrollPosition.value.x,
-      y: containerMeasurements.y + targetPos.y - scrollPosition.value.y,
+      x: containerMeasurements.x + targetPos.x - scrollPositionJSRef.current.x,
+      y: containerMeasurements.y + targetPos.y - scrollPositionJSRef.current.y,
     };
   };
 
   // ── Scroll event handlers ─────────────────────────────────────────
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { x, y } = event.nativeEvent.contentOffset;
+    scrollPositionJSRef.current = { x, y };
     runOnUI((_event: NativeScrollEvent) => {
       'worklet';
       scrollPosition.value = {
@@ -987,6 +1203,8 @@ export const useSortableList = <T,>(
   };
 
   // ── Build the internal object ─────────────────────────────────────
+  // Flatten once per render (not memoized): RC1's externalDrop mock has no
+  // useMemo dispatcher. Docs tell callers to pass a stable style.
   const internal: SortableListInternal<T> = {
     id,
     horizontal,
@@ -997,11 +1215,13 @@ export const useSortableList = <T,>(
     animationConfig,
     getItemSpan,
     inactiveItemStyle,
+    draggedItemStyle: StyleSheet.flatten(draggedItemStyle) ?? undefined,
     itemEntering,
     itemExiting,
     fixedKeys,
     draggedItem,
     itemMeasurements,
+    layoutPositionedRef,
     originalIndexes,
     keyExtractor,
     data: stableData,
@@ -1011,22 +1231,30 @@ export const useSortableList = <T,>(
     setDraggedItem,
     resetDraggedItem,
     scrollPosition,
+    scrollPositionJSRef,
     containerMeasurementsRef,
     contentSizeRef,
+    autoScrollEnabled,
+    autoScrollIntervalLength,
+    autoScrollInitialDelay,
     autoScrollJumpRatio,
     autoScrollBackThreshold,
     autoScrollForwardThreshold,
+    autoScrollForeignDrags,
     onDragStart,
     onDragPositionChange,
     onDragEnd,
+    onExternalDrop,
     onReorder,
     getMeasurementByOriginalIndex,
     dropTargetPositionSV,
     dropTargetVisibleSV,
-    onItemSnapEnd: undefined as (() => void) | undefined,
+    onItemSnapEndRef,
+    dragActiveRef,
     draggedDisplayIndexRef,
     dragStartIndexRef,
     shiftsRef,
+    shiftsJSRef,
     instantClearSV,
     shiftsValidSV,
     initPendingOrder,

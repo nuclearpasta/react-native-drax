@@ -11,6 +11,7 @@ import { useDraxContext, useDraxId } from './hooks';
 import { useDragGesture } from './hooks/useDragGesture';
 import { isDraggable as computeIsDraggable } from './hooks/useSpatialIndex';
 import { useViewStyles } from './hooks/useViewStyles';
+import { isTransformPositioned } from './math';
 import { defaultLongPressDelay } from './params';
 import type {
   DraxViewMeasurementHandler,
@@ -185,10 +186,15 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
   /** Finalize measurements and notify consumers.
    *  `transformDetected` = 1 when auto-detection found transform-based positioning
    *  (visual measurement used instead of Yoga layout). Consumers can check
-   *  `measurements._transformDetected` to know whether shift subtraction is needed. */
+   *  `measurements._transformDetected` to know whether shift subtraction is needed.
+   *  With it set, `_layoutX`/`_layoutY` carry the Yoga layout position. */
   const finalizeMeasurement = useCallback(
-    (x: number, y: number, width: number, height: number, handler?: DraxViewMeasurementHandler, transformDetected = 0) => {
+    (x: number, y: number, width: number, height: number, handler?: DraxViewMeasurementHandler, transformDetected = 0, layoutX?: number, layoutY?: number) => {
       const measurements: DraxViewMeasurements = { height, x, y, width, _transformDetected: transformDetected };
+      if (layoutX !== undefined && layoutY !== undefined) {
+        measurements._layoutX = layoutX;
+        measurements._layoutY = layoutY;
+      }
       measurementsRef.current = measurements;
       updateMeasurementsCtx(id, measurements);
       onMeasure?.(measurements);
@@ -240,9 +246,8 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
             const parentScroll = parentData?.scrollPosition?.value ?? { x: 0, y: 0 };
             const visualX = pageX - parentPageX + parentScroll.x;
             const visualY = pageY - parentPageY + parentScroll.y;
-            // If visual position differs from layout, the view is transform-positioned.
-            if (Math.abs(visualX - layoutX) > 1 || Math.abs(visualY - layoutY) > 1) {
-              finalizeMeasurement(visualX, visualY, width!, height!, handler, 1);
+            if (isTransformPositioned({ x: layoutX, y: layoutY }, { x: visualX, y: visualY })) {
+              finalizeMeasurement(visualX, visualY, width!, height!, handler, 1, layoutX, layoutY);
             } else {
               finalizeMeasurement(layoutX, layoutY, width!, height!, handler);
             }
@@ -319,17 +324,6 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
   // so the worklet closure only contains SharedValues (no refs from DraxView scope).
   useScrollPositionSync(scrollPosition, spatialIndexSV, scrollOffsetsSV);
 
-  // SharedValues for gesture config — RNGH 3.0 reconfigures the native
-  // handler on the UI thread, bypassing JS→native bridge entirely.
-  const draggableSV = useSharedValue(draggable);
-  const longPressDelaySV = useSharedValue(longPressDelay);
-
-  // Update SharedValues when props change (in useEffect to avoid render-time writes)
-  useEffect(() => {
-    draggableSV.value = draggable;
-    longPressDelaySV.value = longPressDelay;
-  }, [draggable, longPressDelay, draggableSV, longPressDelaySV]);
-
   // Drag bounds: measure the bounds view relative to root and store in SharedValue
   const dragBoundsSV = useSharedValue<{ x: number; y: number; width: number; height: number } | null>(null);
   useEffect(() => {
@@ -346,17 +340,20 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
     }
   }, [dragBoundsRef, rootViewRef, dragBoundsSV]);
 
+  // Offset of the DraxHandle within this view (written by DraxHandle).
+  const handleOffsetSV = useSharedValue<Position>({ x: 0, y: 0 });
+
   const gesture = useDragGesture(
     id,
     spatialIndexSV,
-    draggableSV,
-    longPressDelaySV,
+    draggable,
+    longPressDelay,
     lockDragXPosition,
     lockDragYPosition,
     dragBoundsSV,
     props.dragActivationFailOffset,
     scrollHorizontal,
-    dragHandle
+    dragHandle ? handleOffsetSV : undefined
   );
 
   // ── Animated styles ────────────────────────────────────────────────
@@ -384,6 +381,7 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
             height: measurementsRef.current.height,
           }
         : undefined,
+      payload: props.dragPayload ?? props.payload,
     });
   } else {
     renderedContent = children;
@@ -398,7 +396,7 @@ export const DraxView = memo((props: DraxViewProps): ReactNode => {
   // When dragHandle is true, provide the gesture via context so DraxHandle can attach it
   if (dragHandle) {
     renderedContent = (
-      <DraxHandleContext.Provider value={{ gesture }}>
+      <DraxHandleContext.Provider value={{ gesture, viewRef, handleOffsetSV }}>
         {renderedContent}
       </DraxHandleContext.Provider>
     );

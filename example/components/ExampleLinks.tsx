@@ -1,5 +1,6 @@
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import Icon from '@expo/vector-icons/MaterialCommunityIcons';
+import { chromeProps, useEmbedMode } from './EmbedMode';
+import Icon from './icons/Icon';
 import { useTheme } from './ThemeContext';
 
 const EXAMPLES_DOCS_URL = 'https://nuclearpasta.com/react-native-drax/examples';
@@ -14,9 +15,12 @@ interface ExampleLinksProps {
 export function ExampleLinks({ slug, sourceFile }: ExampleLinksProps) {
   const { theme } = useTheme();
   const file = sourceFile ?? `${slug}.tsx`;
+  const embed = useEmbedMode();
+
+  if (embed) return null;
 
   return (
-    <View style={styles.container}>
+    <View {...chromeProps} style={styles.container}>
       <Pressable
         style={styles.link}
         onPress={() => Linking.openURL(`${GITHUB_SCREENS_URL}/${file}`)}

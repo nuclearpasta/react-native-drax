@@ -30,6 +30,7 @@ import {
   DraxViewReceiveStatus,
   isPosition,
 } from '../types';
+import { setWebTouchScrollBlocked } from '../webTouchScroll';
 import { isDraggable } from './useSpatialIndex';
 
 /** Style override to strip margins — hover is positioned via translateX/Y */
@@ -61,6 +62,7 @@ interface CallbackDispatchDeps {
   hoverPositionSV: SharedValue<Position>;
   grabOffsetSV: SharedValue<Position>;
   startPositionSV: SharedValue<Position>;
+  needsUpdatesSV: SharedValue<boolean>;
   setHoverContent: (content: ReactNode | null) => void;
   hoverReadySV: SharedValue<boolean>;
   hoverClearDeferredRef: { current: boolean };
@@ -75,8 +77,9 @@ interface CallbackDispatchDeps {
 
 /**
  * Provides JS-thread callback dispatch functions that are invoked via runOnJS
- * from gesture worklets. These handle ~5 calls per drag (start, receiver changes, end),
- * NOT per frame.
+ * from gesture worklets. Start and end run once per drag. handleReceiverChange
+ * runs on every receiver or monitor set change, plus at most one in-flight
+ * continuous update while continuous callbacks or monitors need one.
  */
 export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
   const {
@@ -88,6 +91,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     hoverPositionSV,
     grabOffsetSV,
     startPositionSV,
+    needsUpdatesSV,
     setHoverContent,
     hoverReadySV,
     onProviderDragStart,
@@ -98,12 +102,32 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
 
   // Track current monitor ids for exit events
   const currentMonitorIdsRef = useRef<string[]>([]);
+  // Completion of the snap animation still in flight, if any.
+  const pendingSnapCompleteRef = useRef<(() => void) | null>(null);
+  // Set from handleDragEnd until the next handleDragStart. An update can still
+  // reach JS after the end (a hop in flight at a cancel resends a skipped
+  // update), and must not move a sortable item after the drop or cancel (#336).
+  const dragEndedRef = useRef(false);
 
+  /** A view's measurements in the provider root frame */
+  const toAbsoluteMeasurements = (
+    spatialIndex: number,
+    { width, height }: DraxViewMeasurements
+  ): DraxViewMeasurements => ({
+    ...computeAbsolutePositionWorklet(spatialIndex, spatialIndexSV.value, scrollOffsetsSV.value),
+    width,
+    height,
+    _transformDetected: 0,
+  });
 
-  /** Build dragged view event data from current state */
+  /** Build dragged view event data from current state.
+   *  `withFrames` adds `absoluteMeasurements` / `hoverMeasurements`. They cost
+   *  a spatial index read and a parent walk, so continuous (per-frame) events
+   *  leave them out. */
   const buildDraggedViewData = (
     draggedId: string,
-    absolutePosition: Position
+    absolutePosition: Position,
+    withFrames: boolean
   ): DraxEventDraggedViewData | undefined => {
     const entry = getViewEntry(draggedId);
     if (!entry) return undefined;
@@ -119,8 +143,9 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     // Use || instead of ?? intentionally: zero dimensions would cause division by zero below
     const width = measurements?.width || 1;
     const height = measurements?.height || 1;
+    const hoverPosition = hoverPositionSV.value;
 
-    return {
+    const dragged: DraxEventDraggedViewData = {
       id: draggedId,
       parentId: entry.parentId,
       payload: entry.props.dragPayload ?? entry.props.payload,
@@ -138,8 +163,18 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
         x: grabOffset.x / width,
         y: grabOffset.y / height,
       },
-      hoverPosition: hoverPositionSV.value,
+      hoverPosition,
     };
+    if (withFrames && measurements) {
+      dragged.absoluteMeasurements = toAbsoluteMeasurements(entry.spatialIndex, measurements);
+      dragged.hoverMeasurements = {
+        ...hoverPosition,
+        width: measurements.width,
+        height: measurements.height,
+        _transformDetected: 0,
+      };
+    }
+    return dragged;
   };
 
   /** Build receiver view event data */
@@ -150,21 +185,11 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     const entry = getViewEntry(receiverId);
     if (!entry?.measurements) return undefined;
 
-    // Compute absolute measurements of receiver
-    const idx = entry.spatialIndex;
-    const entries = spatialIndexSV.value;
-    const offsets = scrollOffsetsSV.value;
-    const absPos = computeAbsolutePositionWorklet(idx, entries, offsets);
-    const absMeasurements: DraxViewMeasurements = {
-      ...absPos,
-      width: entry.measurements.width,
-      height: entry.measurements.height,
-      _transformDetected: 0,
-    };
+    const absoluteMeasurements = toAbsoluteMeasurements(entry.spatialIndex, entry.measurements);
 
     const { relativePosition, relativePositionRatio } = getRelativePosition(
       absolutePosition,
-      absMeasurements
+      absoluteMeasurements
     );
 
     return {
@@ -174,6 +199,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
       measurements: entry.measurements,
       receiveOffset: relativePosition,
       receiveOffsetRatio: relativePositionRatio,
+      absoluteMeasurements,
     };
   };
 
@@ -183,10 +209,17 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     absolutePosition: Position,
     _grabOffset: Position
   ) => {
+    // A new drag cancels the previous drag's snap animation (onActivate writes
+    // hoverPositionSV), so its completion callback never fires. Finalize the
+    // previous drag now, before this drag touches any sortable state.
+    pendingSnapCompleteRef.current?.();
+    dragEndedRef.current = false;
+    setWebTouchScrollBlocked(draggedIdSV, true);
+
     const draggedEntry = getViewEntry(draggedId);
     if (!draggedEntry) return;
 
-    const dragged = buildDraggedViewData(draggedId, absolutePosition);
+    const dragged = buildDraggedViewData(draggedId, absolutePosition, true);
     if (!dragged) return;
 
     const startPos = startPositionSV.value;
@@ -234,6 +267,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
                 height: draggedEntry.measurements.height,
               }
             : undefined,
+          payload: dragged.payload,
         });
         setHoverContent(content);
       } else {
@@ -264,7 +298,23 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     currentMonitorIdsRef.current = [];
   };
 
-  /** Called via runOnJS on every gesture update for callback dispatch.
+  /** Whether an unchanged receiver + monitor set still needs per-update dispatch:
+   *  monitors, onDragOver/onReceiveDragOver (over a receiver), or onDrag/provider
+   *  onDrag (no receiver). */
+  const needsContinuousUpdates = (
+    draggedId: string,
+    receiverId: string,
+    monitorCount: number
+  ) => {
+    if (monitorCount > 0) return true;
+    const draggedEntry = getViewEntry(draggedId);
+    if (!draggedEntry) return false;
+    if (!receiverId) return !!(draggedEntry.props.onDrag || onProviderDrag);
+    return !!(draggedEntry.props.onDragOver || getViewEntry(receiverId)?.props.onReceiveDragOver);
+  };
+
+  /** Called via runOnJS from the drag worklet on every receiver or monitor set change,
+   *  and on updates while needsUpdatesSV is true (at most one in flight).
    *  Handles: enter/exit (on receiver change), onDragOver/onReceiveDragOver
    *  (continuous, same receiver), onDrag (continuous, no receiver), and monitors. */
   const handleReceiverChange = (
@@ -273,27 +323,31 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     absolutePosition: Position,
     monitorIds?: string[]
   ) => {
+    if (dragEndedRef.current) return;
     const draggedId = draggedIdSV.value;
+
+    const newMonitorIds = monitorIds ?? [];
+    const prevMonitorIds = currentMonitorIdsRef.current;
+    const needsUpdates = needsContinuousUpdates(draggedId, newReceiverId, newMonitorIds.length);
+    if (needsUpdatesSV.value !== needsUpdates) needsUpdatesSV.value = needsUpdates;
 
     // Fast path: receiver unchanged, no monitors (now AND previously),
     // and no continuous callbacks → skip event data construction entirely.
-    const newMonitorIds = monitorIds ?? [];
-    const prevMonitorIds = currentMonitorIdsRef.current;
-    if (
-      oldReceiverId === newReceiverId &&
-      newMonitorIds.length === 0 &&
-      prevMonitorIds.length === 0
-    ) {
-      const draggedEntry = getViewEntry(draggedId);
-      if (!draggedEntry) return;
-      const hasOnDragOver = newReceiverId && draggedEntry.props.onDragOver;
-      const receiverEntry = newReceiverId ? getViewEntry(newReceiverId) : undefined;
-      const hasOnReceiveDragOver = newReceiverId && receiverEntry?.props.onReceiveDragOver;
-      const hasOnDrag = !newReceiverId && (draggedEntry.props.onDrag || onProviderDrag);
-      if (!hasOnDragOver && !hasOnReceiveDragOver && !hasOnDrag) return;
+    if (oldReceiverId === newReceiverId && prevMonitorIds.length === 0 && !needsUpdates) {
+      return;
     }
 
-    const dragged = buildDraggedViewData(draggedId, absolutePosition);
+    // Frames only when an enter/exit/start event can fire this frame: the
+    // receiver or the monitor set changed. Steady over/drag frames skip them.
+    let monitorsChanged = newMonitorIds.length !== prevMonitorIds.length;
+    for (let i = 0; !monitorsChanged && i < newMonitorIds.length; i++) {
+      monitorsChanged = !prevMonitorIds.includes(newMonitorIds[i]!);
+    }
+    const dragged = buildDraggedViewData(
+      draggedId,
+      absolutePosition,
+      oldReceiverId !== newReceiverId || monitorsChanged
+    );
     if (!dragged) return;
 
     const draggedEntry = getViewEntry(draggedId);
@@ -339,6 +393,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
             targetMeasurements: newReceiverEntry.measurements,
             draggedId,
             draggedPayload,
+            draggedParentId: draggedEntry?.parentId,
           });
           if (!accepted) {
             acceptedReceiverId = '';
@@ -349,6 +404,9 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
       // If rejected, tell the gesture worklet to skip this receiver on future frames.
       // Also clear receiverIdSV so animated styles don't flash the receiving state.
       if (!acceptedReceiverId) {
+        // The worklet now sees no receiver: decide continuous updates for that state.
+        const needsUpdatesRejected = needsContinuousUpdates(draggedId, '', newMonitorIds.length);
+        if (needsUpdates !== needsUpdatesRejected) needsUpdatesSV.value = needsUpdatesRejected;
         runOnUI((
           _receiverIdSV: typeof deps.receiverIdSV,
           _rejectedReceiverIdSV: typeof deps.rejectedReceiverIdSV,
@@ -498,8 +556,15 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     draggedId: string,
     receiverId: string,
     cancelled: boolean,
-    finalMonitorIds?: string[]
+    finalMonitorIds?: string[],
+    touchPosition?: Position
   ) => {
+    // A drag ends once. After handleViewUnregister cancelled it, the
+    // gesture's own end can still arrive (onFinalize may beat the UI-thread
+    // 'releasing' write) and would reset the snap the cancel started.
+    if (dragEndedRef.current) return;
+    dragEndedRef.current = true;
+    setWebTouchScrollBlocked(draggedIdSV, false);
     // receiverIdSV is already cleared on the UI thread in onDeactivate/onFinalize,
     // so the receiver's animated style resets immediately.
 
@@ -523,7 +588,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
     }
 
     const absolutePosition = { ...hoverPositionSV.value };
-    const dragged = buildDraggedViewData(draggedId, absolutePosition);
+    const dragged = buildDraggedViewData(draggedId, absolutePosition, true);
     if (!dragged) {
       runOnUI((
         _hoverReadySV: typeof hoverReadySV,
@@ -550,6 +615,7 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
       dragAbsolutePosition: absolutePosition,
       dragTranslation,
       dragged,
+      dragTouchPosition: touchPosition,
     };
 
     let snapTarget: DraxSnapbackTarget = DraxSnapbackTargetPreset.Default;
@@ -610,6 +676,17 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
       });
       if (dragEndResponse !== undefined)
         snapTarget = dragEndResponse as DraxSnapbackTarget;
+
+      // Cancelled over a receiver: it gets no drop, so it gets its exit
+      const receiverData =
+        receiverId && buildReceiverViewData(receiverId, absolutePosition);
+      if (receiverData) {
+        getViewEntry(receiverId)?.props.onReceiveDragExit?.({
+          ...baseEventData,
+          receiver: receiverData,
+          cancelled: true,
+        });
+      }
     }
 
     // Fire monitor end events — use final hit-test monitors from onDeactivate
@@ -670,22 +747,50 @@ export const useCallbackDispatch = (deps: CallbackDispatchDeps) => {
       snapTarget,
       draggedEntry,
       receiverId ? getViewEntry(receiverId) : undefined,
+      dragged.grabOffset,
       hoverPositionSV,
       dragPhaseSV,
       draggedIdSV,
       hoverReadySV,
       setHoverContent,
-      deps.hoverClearDeferredRef
+      deps.hoverClearDeferredRef,
+      pendingSnapCompleteRef
     );
 
     // Fire provider-level onDragEnd (use last known hover position)
     onProviderDragEnd?.({ draggedId, receiverId: receiverId || undefined, position: hoverPositionSV.value, cancelled });
   };
 
+  /**
+   * Called just before a view leaves the registry. If it is the dragged view
+   * (e.g. a virtualized row scrolled out by autoscroll), its gesture dies with
+   * it or can no longer reach its callbacks, and an end for an unregistered
+   * view runs none of them. End the drag now as a cancel, like a system
+   * cancel in onFinalize: onDragEnd, monitor ends (the list restores its
+   * start order and stops autoscroll), the snap and onSnapEnd all run.
+   */
+  const handleViewUnregister = (id: string) => {
+    if (dragEndedRef.current || draggedIdSV.value !== id) return;
+    const { receiverIdSV } = deps;
+    const receiverId = receiverIdSV.value;
+    // The release, as onFinalize sets it. The gesture worklets ignore
+    // updates and ends once the phase is 'releasing'.
+    runOnUI((
+      _dragPhaseSV: typeof dragPhaseSV,
+      _receiverIdSV: typeof receiverIdSV,
+    ) => {
+      'worklet';
+      _dragPhaseSV.value = 'releasing';
+      _receiverIdSV.value = '';
+    })(dragPhaseSV, receiverIdSV);
+    handleDragEnd(id, receiverId, true);
+  };
+
   return {
     handleDragStart,
     handleReceiverChange,
     handleDragEnd,
+    handleViewUnregister,
   };
 };
 
@@ -704,12 +809,14 @@ function performSnapback(
   target: DraxSnapbackTarget,
   draggedEntry: ViewRegistryEntry,
   receiverEntry: ViewRegistryEntry | undefined,
+  grabOffset: Position,
   hoverPositionSV: SharedValue<Position>,
   dragPhaseSV: SharedValue<DragPhase>,
   draggedIdSV: SharedValue<string>,
   hoverReadySV: SharedValue<boolean>,
   setHoverContent: (content: ReactNode | null) => void,
-  hoverClearDeferredRef: { current: boolean }
+  hoverClearDeferredRef: { current: boolean },
+  pendingSnapCompleteRef: { current: (() => void) | null }
 ) {
   const animateSnap = draggedEntry.props.animateSnap ?? true;
   const snapDelay = draggedEntry.props.snapDelay ?? defaultSnapbackDelay;
@@ -723,6 +830,7 @@ function performSnapback(
       id: draggedEntry.id,
       parentId: draggedEntry.parentId,
       payload: draggedEntry.props.dragPayload ?? draggedEntry.props.payload,
+      grabOffset,
     },
     receiver: receiverEntry
       ? {
@@ -745,6 +853,9 @@ function performSnapback(
    *   Then hover clears on next UI frame. Items at visual positions. No blink.
    */
   const onSnapComplete = () => {
+    // Runs once: from the animation callback, or from the next handleDragStart.
+    if (pendingSnapCompleteRef.current !== onSnapComplete) return;
+    pendingSnapCompleteRef.current = null;
 
     // Reset the deferred flag before firing callbacks.
     // finalizeDrag (called via onSnapEnd) may set it to true for reorder.
@@ -764,18 +875,23 @@ function performSnapback(
         _hoverPositionSV: typeof hoverPositionSV,
       ) => {
         'worklet';
+        // Only while this drag is still 'releasing'. A newer drag's
+        // onActivate resets the phase to 'idle' and owns these values.
+        if (_dragPhaseSV.value === 'releasing') {
+          _draggedIdSV.value = '';
+          _hoverPositionSV.value = { x: 0, y: 0 };
+        }
         _hoverReadySV.value = false;
         _dragPhaseSV.value = 'idle';
-        _draggedIdSV.value = '';
-        _hoverPositionSV.value = { x: 0, y: 0 };
       })(hoverReadySV, dragPhaseSV, draggedIdSV, hoverPositionSV);
       setHoverContent(null);
     } else {
-      // Do NOT call setHoverContent(null) here — the hover must remain visible
-      // until the FlatList re-renders. The deferred cleanup in useLayoutEffect
-      // will clear SharedValues, and setHoverContent(null) is called there too.
+      // Do NOT call setHoverContent(null) here: the sortable that deferred the
+      // clear (finalizeDrag / finalizeTransfer) clears the hover itself.
     }
   };
+
+  pendingSnapCompleteRef.current = onSnapComplete;
 
   if (target === DraxSnapbackTargetPreset.None || !animateSnap) {
     // No snap animation — run cleanup immediately

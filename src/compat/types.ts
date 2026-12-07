@@ -1,5 +1,3 @@
-import type { SharedValue } from 'react-native-reanimated';
-
 /**
  * Re-export PanGesture from RNGH — resolves to the correct type per installed version:
  * - v3: SingleGesture<PanHandlerData, PanGestureInternalProperties>
@@ -20,8 +18,10 @@ export interface DraxPanEvent {
 
 /** Config for the version-agnostic pan gesture hook. */
 export interface DraxPanGestureConfig {
-  enabledSV: SharedValue<boolean>;
-  longPressDelaySV: SharedValue<number>;
+  /** Plain values, not SharedValues: RNGH must see them in the render where
+   *  they change, so the first touch after a flip uses them (#267). */
+  enabled: boolean;
+  longPressDelay: number;
   maxPointers: number;
   shouldCancelWhenOutside: boolean;
   /** Web: CSS touch-action for the gesture view. Set to 'pan-y' or 'pan-x'
@@ -33,7 +33,9 @@ export interface DraxPanGestureConfig {
   failOffsetY?: number | [number, number];
   onActivate: (event: DraxPanEvent) => void;
   onUpdate: (event: DraxPanEvent) => void;
-  onDeactivate: (event: DraxPanEvent) => void;
+  /** Called when an active gesture ends. `didSucceed` is false when the
+   *  system cancelled it (e.g. the app went to the background mid-drag). */
+  onDeactivate: (event: DraxPanEvent, didSucceed: boolean) => void;
   /** `didSucceed` is normalized across RNGH versions by the compat layer; do not read `event.canceled` here (RNGH PR #3887: https://github.com/software-mansion/react-native-gesture-handler/pull/3887). */
   onFinalize: (event: DraxPanEvent, didSucceed: boolean) => void;
 }

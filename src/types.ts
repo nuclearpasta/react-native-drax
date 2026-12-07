@@ -75,8 +75,15 @@ export enum DraxViewReceiveStatus {
 
 // ─── Collision Algorithm ────────────────────────────────────────────────────
 
-/** Algorithm used to determine if a dragged view is over a receiver */
-export type CollisionAlgorithm = 'center' | 'intersect' | 'contain';
+/**
+ * Algorithm used to determine if a dragged view is over a receiver:
+ * - `'center'` (default): the hover view's center is inside the receiver
+ * - `'intersect'`: the hover view overlaps the receiver
+ * - `'contain'`: the hover view is fully inside the receiver
+ * - `'touch'`: the finger (touch point) is inside the receiver, wherever the
+ *   item was grabbed (the 0.x behavior)
+ */
+export type CollisionAlgorithm = 'center' | 'intersect' | 'contain' | 'touch';
 
 // ─── Spatial Index (SharedValue, UI Thread) ────────────────────────────────
 
@@ -99,7 +106,7 @@ export interface SpatialEntry {
   draggable: boolean;
   /** If true, this view will not receive drags from its own children */
   rejectOwnChildren: boolean;
-  /** Collision algorithm for receiving: 'center' (default), 'intersect', or 'contain' */
+  /** Collision algorithm for receiving: 'center' (default), 'intersect', 'contain', or 'touch' */
   collisionAlgorithm: CollisionAlgorithm;
 }
 
@@ -126,12 +133,28 @@ export interface DraxEventDraggedViewData extends DraxEventViewData {
   grabOffset: Position;
   grabOffsetRatio: Position;
   hoverPosition: Position;
+  /** The view's measurements in the DraxProvider root frame (the frame of
+   *  `dragAbsolutePosition` and `hoverPosition`). This is the view's layout
+   *  position, not the hover's. Undefined if the view is not measured yet.
+   *  Set on start, enter, exit, drop and end events. Continuous over/drag
+   *  events only have it in a frame where an enter/exit also fires
+   *  (computing it every frame is costly). */
+  absoluteMeasurements?: DraxViewMeasurements;
+  /** The hover view's frame in the DraxProvider root frame: `hoverPosition`
+   *  plus the dragged view's measured size. That is the size of the default
+   *  hover copy and the size used for hit-testing. A `renderHoverContent` of
+   *  a different size is not measured. Undefined if the view is not measured yet.
+   *  Set on the same events as `absoluteMeasurements`. */
+  hoverMeasurements?: DraxViewMeasurements;
 }
 
 /** Data about a receiver view involved in a Drax event */
 export interface DraxEventReceiverViewData extends DraxEventViewData {
   receiveOffset: Position;
   receiveOffsetRatio: Position;
+  /** The receiver's measurements in the DraxProvider root frame (the frame of
+   *  `dragAbsolutePosition`). */
+  absoluteMeasurements?: DraxViewMeasurements;
 }
 
 /** Data about a Drax drag event */
@@ -139,6 +162,13 @@ export interface DraxDragEventData {
   dragAbsolutePosition: Position;
   dragTranslation: Position;
   dragged: DraxEventDraggedViewData;
+  /**
+   * Finger (touch point) position relative to the DraxProvider root view.
+   * Set on drag end events (onDragEnd, onDragDrop, onReceiveDragDrop,
+   * onMonitorDragEnd, onMonitorDragDrop, and the onReceiveDragExit fired when a
+   * drag is cancelled over a receiver); undefined on other events.
+   */
+  dragTouchPosition?: Position;
 }
 
 /** Supplemental type for adding a cancelled flag */
@@ -180,7 +210,9 @@ export interface DraxMonitorEndEventData
   extends DraxMonitorEventData, WithCancelledFlag {}
 
 /** Data about a Drax monitor drag-drop event */
-export interface DraxMonitorDragDropEventData extends Required<DraxMonitorEventData> {}
+export interface DraxMonitorDragDropEventData
+  extends Required<Omit<DraxMonitorEventData, 'dragTouchPosition'>>,
+    Pick<DraxMonitorEventData, 'dragTouchPosition'> {}
 
 // ─── Snap Types ────────────────────────────────────────────────────────────
 
@@ -208,7 +240,8 @@ export interface DraxSnapData {
 
 /** Data passed to onSnapEnd and onReceiveSnapEnd callbacks */
 export interface DraxSnapEndEventData {
-  dragged: { id: string; parentId?: string; payload: unknown };
+  /** `grabOffset` is the dragged view's grab offset for the drag that just ended. */
+  dragged: { id: string; parentId?: string; payload: unknown; grabOffset?: Position };
   receiver?: { id: string; parentId?: string; payload: unknown };
 }
 
@@ -243,6 +276,8 @@ export interface DraxRenderContentProps {
   hover: boolean;
   children: ReactNode;
   dimensions?: ViewDimensions;
+  /** The view's drag payload (`dragPayload ?? payload`), the same value drag events carry as `dragged.payload` */
+  payload?: unknown;
 }
 
 /** Props provided to a render function for a hovering copy of a Drax view */
@@ -335,6 +370,8 @@ export interface DraxViewProps
     targetMeasurements: DraxViewMeasurements;
     draggedId: string;
     draggedPayload: unknown;
+    /** Id of the dragged view's Drax parent view, if any */
+    draggedParentId?: string;
   }) => boolean;
 
   /** Simpler convenience prop for conditional drop acceptance based on payload */
@@ -422,7 +459,7 @@ export interface DraxViewProps
   lockDragYPosition?: boolean;
   /** When true, drag is only activated via a descendant DraxHandle component */
   dragHandle?: boolean;
-  /** Collision algorithm for receiving drags: 'center' (default), 'intersect', or 'contain' */
+  /** Collision algorithm for receiving drags: 'center' (default), 'intersect', 'contain', or 'touch' */
   collisionAlgorithm?: CollisionAlgorithm;
   /** Ref to a View that constrains the drag area. The dragged view will be clamped within these bounds. */
   dragBoundsRef?: RefObject<any>;
@@ -507,7 +544,8 @@ export interface DraxContextValue {
     draggedId: string,
     receiverId: string,
     cancelled: boolean,
-    finalMonitorIds?: string[]
+    finalMonitorIds?: string[],
+    touchPosition?: Position
   ) => void;
 
   // ── Hover content ──────────────────────────────────────────────────
@@ -598,9 +636,18 @@ export interface AutoScrollState {
 
 /** Props for auto-scroll options */
 export interface DraxAutoScrollProps {
+  /** Auto-scroll when a drag nears the container's edge. @default true */
+  autoScrollEnabled?: boolean;
+  /** Time in ms between auto-scroll jumps. @default 250 */
   autoScrollIntervalLength?: number;
+  /** Time in ms a drag must stay in the edge band before the first jump.
+   *  Leaving the band resets it. @default 0 */
+  autoScrollInitialDelay?: number;
+  /** Auto-scroll jump distance as fraction of container size. @default 0.2 */
   autoScrollJumpRatio?: number;
+  /** Drag position threshold for back auto-scroll. @default 0.1 */
   autoScrollBackThreshold?: number;
+  /** Drag position threshold for forward auto-scroll. @default 0.9 */
   autoScrollForwardThreshold?: number;
 }
 
@@ -700,6 +747,16 @@ export interface SortableReorderEvent<T> {
   isExternalDrag: boolean;
 }
 
+/** Event data for a foreign drag dropped on a sortable list */
+export interface SortableExternalDropEvent {
+  /** Insertion index in the list's data, from 0 to data.length */
+  toIndex: number;
+  /** Payload of the dropped view */
+  payload: unknown;
+  /** Data about the dropped view */
+  dragged: DraxEventDraggedViewData;
+}
+
 /** Props for rendering a drop indicator in a sortable container */
 export interface DropIndicatorProps {
   /** Whether the indicator should be visible */
@@ -709,7 +766,7 @@ export interface DropIndicatorProps {
 }
 
 /** Options for useSortableList hook */
-export interface UseSortableListOptions<T> {
+export interface UseSortableListOptions<T> extends DraxAutoScrollProps {
   /** Optional explicit DraxView id for the container */
   id?: string;
   data: T[];
@@ -725,12 +782,11 @@ export interface UseSortableListOptions<T> {
   longPressDelay?: number;
   /** Lock item drags to the list's main axis. @default false */
   lockToMainAxis?: boolean;
-  /** Auto-scroll jump distance as fraction of container size. @default 0.2 */
-  autoScrollJumpRatio?: number;
-  /** Drag position threshold for back auto-scroll. @default 0.1 */
-  autoScrollBackThreshold?: number;
-  /** Drag position threshold for forward auto-scroll. @default 0.9 */
-  autoScrollForwardThreshold?: number;
+  /** Auto-scroll the list while a foreign drag (a `DraxView`, or an item from
+   *  a list outside this list's board) hovers near its edge, as 0.11 did. Set
+   *  `false` to auto-scroll only for the list's own rows and board transfers.
+   *  Has no effect when `autoScrollEnabled` is `false`. @default true */
+  autoScrollForeignDrags?: boolean;
   /** Animation config for item shift animations. @default 'default' */
   animationConfig?: SortableAnimationConfig;
   /** Returns the grid span for an item. Enables non-uniform grid layout
@@ -740,6 +796,9 @@ export interface UseSortableListOptions<T> {
   /** Style applied to all non-dragged items while a drag is active.
    *  Use for dimming/scaling inactive items (e.g., `{ opacity: 0.5 }`). */
   inactiveItemStyle?: ViewStyle;
+  /** Style of the dragged item's in-list placeholder while its hover copy moves.
+   *  Replaces the default. Use `{ opacity: 0.2 }` for a faint placeholder. @default { opacity: 0 } */
+  draggedItemStyle?: StyleProp<ViewStyle>;
   /** Reanimated layout animation for items entering the list (e.g., `FadeIn`). */
   itemEntering?: EntryOrExitLayoutType;
   /** Reanimated layout animation for items exiting the list (e.g., `FadeOut`). */
@@ -750,6 +809,16 @@ export interface UseSortableListOptions<T> {
   onDragPositionChange?: (event: SortableDragPositionChangeEvent<T>) => void;
   /** Callback when drag ends */
   onDragEnd?: (event: SortableDragEndEvent<T>) => void;
+  /** Opt-in. Called when a view that is not one of this list's items (and not
+   *  a SortableBoard transfer) is dropped inside the list. While the drag is
+   *  over a row, the rows from `toIndex` on slide aside to open a gap (lists
+   *  only). The library does not change the data: insert the item at `toIndex`
+   *  yourself. `toIndex` indexes the `data` array, hidden rows included.
+   *  While some rows are unmeasured (not mounted by a virtualized list), the
+   *  index is known only for a drop on a measured row (in a single-column
+   *  list, also in its gap to a measured next row, or before a measured first
+   *  row / after a measured last row); any other drop is not reported. */
+  onExternalDrop?: (event: SortableExternalDropEvent) => void;
 }
 
 /** Handle returned by useSortableList — pass to SortableContainer and SortableItem */
@@ -778,12 +847,17 @@ export interface SortableListInternal<T> {
   /** Returns the grid span for an item (non-uniform grid layout) */
   getItemSpan?: (item: T, index: number) => GridItemSpan;
   inactiveItemStyle?: ViewStyle;
+  /** Flattened `draggedItemStyle` */
+  draggedItemStyle?: ViewStyle;
   itemEntering?: EntryOrExitLayoutType;
   itemExiting?: EntryOrExitLayoutType;
   /** Set of item keys that are fixed (cannot be dragged or displaced) */
   fixedKeys: RefObject<Set<string>>;
   draggedItem: SharedValue<number | undefined>;
   itemMeasurements: RefObject<Map<string, SortableItemMeasurement>>;
+  /** True once a row measured without transforms at a non-zero position:
+   *  the list places rows by layout (FlatList, grid), not by transform. */
+  layoutPositionedRef: RefObject<boolean>;
   originalIndexes: number[];
   keyExtractor: (item: T, index: number) => string;
   data: T[];
@@ -795,15 +869,22 @@ export interface SortableListInternal<T> {
   setDraggedItem: (index: number) => void;
   resetDraggedItem: () => void;
   scrollPosition: SharedValue<Position>;
+  /** JS-thread mirror of scrollPosition, for synchronous JS reads */
+  scrollPositionJSRef: RefObject<Position>;
   containerMeasurementsRef: RefObject<DraxViewMeasurements | undefined>;
   contentSizeRef: RefObject<Position | undefined>;
+  autoScrollEnabled: boolean;
+  autoScrollIntervalLength: number;
+  autoScrollInitialDelay: number;
   autoScrollJumpRatio: number;
   autoScrollBackThreshold: number;
   autoScrollForwardThreshold: number;
+  autoScrollForeignDrags: boolean;
   /** Callbacks from options, stored for SortableContainer to invoke */
   onDragStart?: (event: SortableDragStartEvent<T>) => void;
   onDragPositionChange?: (event: SortableDragPositionChangeEvent<T>) => void;
   onDragEnd?: (event: SortableDragEndEvent<T>) => void;
+  onExternalDrop?: (event: SortableExternalDropEvent) => void;
   onReorder: (event: SortableReorderEvent<T>) => void;
   getMeasurementByOriginalIndex: (originalIndex: number) => SortableItemMeasurement | undefined;
   /** Position of the drop indicator (animated) */
@@ -813,13 +894,18 @@ export interface SortableListInternal<T> {
   /** Called by SortableItem's onSnapEnd to finalize the drag.
    *  Stored as a ref so the latest finalizeDrag is always called,
    *  even if SortableItem has a stale _internal reference. */
-  onItemSnapEnd?: () => void;
+  onItemSnapEndRef: RefObject<(() => void) | undefined>;
+  /** True while a drag of one of this list's items is active (item
+   *  onDragStart → finalizeDrag). Blocks the deferred flush. */
+  dragActiveRef: RefObject<boolean>;
   /** Current display index of the dragged item (updated during live reorder) */
   draggedDisplayIndexRef: RefObject<number | undefined>;
   /** Original display index where the drag started */
   dragStartIndexRef: RefObject<number | undefined>;
   /** Per-item shift transforms keyed by item key (UI thread) */
   shiftsRef: SharedValue<Record<string, Position>>;
+  /** JS-thread mirror of shiftsRef, for synchronous JS reads */
+  shiftsJSRef: RefObject<Record<string, Position>>;
   /** When true, SortableItem clears shift transforms instantly (no animation) */
   instantClearSV: SharedValue<boolean>;
   /** When false, SortableItem ignores shifts entirely (treats as 0).
@@ -847,7 +933,7 @@ export interface SortableListInternal<T> {
   /** Cancel drag without reorder — reverts to committed shifts */
   cancelDrag: () => void;
   /** Compute target display index from a container-local content position */
-  getSlotFromPosition: (contentPos: Position) => number;
+  getSlotFromPosition: (contentPos: Position, slotCount?: number) => number;
   /** Current phantom slot (cross-container drag) */
   phantomRef: RefObject<SortablePhantomSlot | undefined>;
   /** Reserve space for an incoming item at the given display index */
