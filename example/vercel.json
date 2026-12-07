@@ -5,9 +5,53 @@
   "framework": null,
   "cleanUrls": true,
   "redirects": [
-    { "source": "/", "destination": "/react-native-drax/example/" }
+    {
+      "source": "/",
+      "destination": "/react-native-drax/example/"
+    }
   ],
   "rewrites": [
-    { "source": "/react-native-drax/example/(.*)", "destination": "/$1" }
+    {
+      "source": "/react-native-drax/example/(.*)",
+      "destination": "/$1"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/react-native-drax/example/_expo/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/_expo/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/react-native-drax/example/assets/(.*\\.[0-9a-f]{32}(?:@[0-9]+x)?\\.[a-z0-9]+)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*\\.[0-9a-f]{32}(?:@[0-9]+x)?\\.[a-z0-9]+)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
   ]
 }
