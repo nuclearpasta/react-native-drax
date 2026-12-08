@@ -1,5 +1,6 @@
 import { act, createElement } from 'react';
 import { Platform } from 'react-native';
+import { measure } from 'react-native-reanimated';
 import { create } from 'react-test-renderer';
 
 import type { DraxPanGestureConfig } from '../../compat';
@@ -129,5 +130,16 @@ describe('useDragGesture worklet identity', () => {
     for (const key of ['onBegin', 'onActivate', 'onUpdate', 'onDeactivate', 'onFinalize'] as const) {
       expect(mockConfig[key]).toBe(first[key]);
     }
+  });
+});
+
+describe('useDragGesture begin', () => {
+  it('reports the finger against the root as it is now, not as last measured', () => {
+    const onGestureBegin = jest.fn();
+    mockCtx.rootOffsetSV.value = { x: 0, y: 0 };
+    (measure as jest.Mock).mockReturnValueOnce({ pageX: 0, pageY: 120 });
+    callDragGesture('item', sv(0), true, 250, undefined, undefined, undefined, undefined, undefined, undefined, onGestureBegin);
+    mockConfig.onBegin?.({ x: 10, y: 20, absoluteX: 50, absoluteY: 300, pointerType: 0 });
+    expect(onGestureBegin).toHaveBeenCalledWith(expect.objectContaining({ finger: { x: 50, y: 180 } }));
   });
 });

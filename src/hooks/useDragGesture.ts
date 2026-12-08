@@ -7,8 +7,19 @@ import { runOnJS, runOnUI } from 'react-native-worklets';
 import { useDraxPanGesture } from '../compat';
 import type { DraxPanGestureConfig } from '../compat';
 import { computeAbsolutePositionWorklet, computeGrabOffsetWorklet, hitTestWorklet } from '../math';
-import type { DraxGestureBeginEvent, Position } from '../types';
+import type { DraxContextValue, DraxGestureBeginEvent, Position } from '../types';
 import { useDraxInternalContext } from './useDraxContext';
+
+const refreshRootOffset = (
+  rootViewRef: DraxContextValue['rootViewRef'],
+  rootOffsetSV: SharedValue<Position>
+) => {
+  'worklet';
+  const measuredRoot = measure(rootViewRef);
+  if (measuredRoot) {
+    rootOffsetSV.value = { x: measuredRoot.pageX, y: measuredRoot.pageY };
+  }
+};
 
 /**
  * Creates a Pan gesture for a draggable DraxView.
@@ -117,6 +128,9 @@ export const useDragGesture = (
     onBegin: onGestureBegin
       ? (event) => {
         'worklet';
+        // The same root offset the drag's activation will use, so the finger
+        // here and at activation are in one frame (SortableItem's undone press).
+        refreshRootOffset(rootViewRef, rootOffsetSV);
         const rootOffset = rootOffsetSV.value;
         runOnJS(onGestureBegin)({
           finger: { x: event.absoluteX - rootOffset.x, y: event.absoluteY - rootOffset.y },
@@ -135,12 +149,9 @@ export const useDragGesture = (
       // Re-measure the root view on drag start in case DraxProvider is nested
       // inside an outer ScrollView/FlatList that has scrolled since onLayout.
       // On web, measure() uses getBoundingClientRect (viewport coords, same
-      // space as event.absoluteX/Y). The offset is refreshed only here, so an
-      // outer scroll during the drag still drifts the hover.
-      const measuredRoot = measure(rootViewRef);
-      if (measuredRoot) {
-        rootOffsetSV.value = { x: measuredRoot.pageX, y: measuredRoot.pageY };
-      }
+      // space as event.absoluteX/Y). The offset is refreshed only on begin and
+      // here, so an outer scroll during the drag still drifts the hover.
+      refreshRootOffset(rootViewRef, rootOffsetSV);
 
       // Convert screen-absolute touch to root-view-relative
       const rootOffset = rootOffsetSV.value;
