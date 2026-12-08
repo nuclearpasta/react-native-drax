@@ -8,7 +8,9 @@ sidebar_position: 2
 
 # React Native Sortable List for FlatList and FlashList
 
-`DraxList` is the fastest way to add drag-to-reorder to a list. It wraps any list component (FlatList, FlashList, LegendList) with full reorder support.
+A React Native sortable list in one component: `DraxList` adds drag to reorder to FlatList, FlashList or LegendList. It wraps the list component you already use, with full reorder support.
+
+**Demo:** see the [Reorderable List example](/examples/reorderable-list) or [run it in your browser](https://nuclearpasta.com/react-native-drax/example/reorderable-list). All demos are on the [live example](https://nuclearpasta.com/react-native-drax/example) and in the [examples index](/examples).
 
 ## Basic Usage
 
@@ -57,6 +59,10 @@ import { FlashList } from '@shopify/flash-list';
 ```
 
 Extra props like `estimatedItemSize` are forwarded to the underlying list component.
+
+## Why DraxList for long lists
+
+`DraxList` wraps your own FlatList, FlashList or LegendList, so rows are virtualized and long lists stay long. It scrolls the list for you when you drag near an edge (see [Scrollable Containers](/guides/scrollable-containers)). The [Stress Test example](/examples/stress-test) reorders a list of 100 items with the same `useSortableList` hook that `DraxList` uses.
 
 ## Reorder Event
 
@@ -153,8 +159,29 @@ Prevent items from drifting sideways during vertical reorder:
 <DraxList lockToMainAxis />
 ```
 
+## Coming from react-native-draggable-flatlist?
+
+react-native-drax is maintained by [NuclearPasta](https://nuclearpasta.com). If you are moving an existing [react-native-draggable-flatlist](https://github.com/computerjazz/react-native-draggable-flatlist) list over, this table maps its props to `DraxList`. Names are not one-to-one, so check each row.
+
+| react-native-draggable-flatlist | react-native-drax |
+|---|---|
+| `DraggableFlatList` | [`DraxList`](/api/components/drax-list). It renders a FlatList by default. Pass `component={FlashList}` (or a LegendList) for those. |
+| `onDragEnd({ data, from, to })` | `onReorder({ data, fromIndex, toIndex, fromItem, toItem })`. Set your state from `data`. `DraxList` also has an `onDragEnd`, but it receives a different event (`index`, `toIndex`, `cancelled`), so don't map the names one-to-one. |
+| `renderItem({ item, drag, isActive })` with `onLongPress={drag}` | `renderItem({ item, index })`. There is no `drag` function to call: a long press on the row starts the drag (`longPressDelay`, default 250 ms). For a grip, use a [`DraxHandle`](/guides/drag-handles) inside the row and pass `itemDraxViewProps={{ dragHandle: true }}`. |
+| `onDragBegin(index)` | `onDragStart({ index, item })`, called when a row becomes the dragged item |
+| `animationConfig` (a spring config) | `animationConfig`: a preset (`'default'`, `'spring'`, `'gentle'`, `'snappy'`, `'none'`) or `{ shiftDuration, useSpring, springDamping, springStiffness, springMass }`. See [Animation Presets](/guides/animation-presets). |
+| `isActive`, `renderPlaceholder`, cell decorators | `draggedItemStyle` (the placeholder left in the list), `inactiveItemStyle` (the other rows during a drag) and `hoverStyle` in `itemDraxViewProps` (the lifted copy). See [Hover Styles](/guides/hover-styles). |
+| `itemEnteringAnimation`, `itemExitingAnimation` | `itemEntering`, `itemExiting` (Reanimated layout animations such as `FadeIn`) |
+| `autoscrollThreshold`, `autoscrollSpeed` | `DraxList` scrolls on its own. To tune it, use the [`useSortableList`](/api/hooks/use-sortable-list) options `autoScrollBackThreshold`, `autoScrollForwardThreshold`, `autoScrollJumpRatio` and `autoScrollIntervalLength`. The thresholds and the jump are fractions of the list size, not pixels. See [Scrollable Containers](/guides/scrollable-containers). |
+| `activationDistance`, `dragHitSlop` | No `DraxList` prop for these. |
+| `keyExtractor`, `horizontal`, `containerStyle` | Same names. |
+
+Moving items between several lists is a separate feature, [cross-container drag](/guides/cross-container-drag). It is Experimental and its API may change.
+
 ## Next Steps
 
 - **[Sortable Grid](/guides/sortable-grid)** — Multi-column layout
 - **[Composable API](/guides/composable-api)** — Full control with useSortableList
 - **[Animation Presets](/guides/animation-presets)** — Spring, gentle, snappy
+- **[Drag Handles](/guides/drag-handles)** — Drag from a grip instead of the whole row
+- **[Cross-Container Drag](/guides/cross-container-drag)** — Move items between lists (Experimental)
