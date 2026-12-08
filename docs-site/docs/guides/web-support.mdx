@@ -21,13 +21,15 @@ Drax works on the web via React Native Web (and Expo). The same code runs on iOS
 
 ## Setup with Expo
 
-If you're using Expo, web support works out of the box:
+Install the peers with the Expo CLI, add react-native-drax, then start the web bundler:
 
 ```bash
+npx expo install react-native-reanimated react-native-worklets react-native-gesture-handler
+npm install react-native-drax
 npx expo start --web
 ```
 
-Make sure both Reanimated and Gesture Handler are configured for web in your `babel.config.js`.
+The same install path is documented under [Install in Expo](/getting-started#install-in-expo). Make sure both Reanimated and Gesture Handler are configured for web in your `babel.config.js`.
 
 ## Known Limitations
 

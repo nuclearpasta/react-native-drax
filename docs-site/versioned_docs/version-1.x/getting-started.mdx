@@ -1,7 +1,7 @@
 ---
 title: "React Native Drag and Drop: Getting Started"
 sidebar_label: Getting Started
-description: Install react-native-drax and its peer dependencies (Reanimated 4, Gesture Handler), then build your first drag and drop with DraxProvider and DraxView.
+description: "Install react-native-drax in an Expo or bare React Native project: peer dependencies (Reanimated 4, Gesture Handler), setup and your first drag and drop."
 keywords: [react-native, drag-and-drop, install, setup, getting-started]
 sidebar_position: 1
 ---
@@ -13,6 +13,28 @@ Drax is a declarative drag-and-drop framework for React Native, written in TypeS
 Built on [Reanimated 4](https://docs.swmansion.com/react-native-reanimated/) and [Gesture Handler 3](https://docs.swmansion.com/react-native-gesture-handler/) with a UI-thread-first architecture for smooth 60fps interactions.
 
 **Platforms:** iOS, Android, Web
+
+## Install in Expo
+
+Install the peer dependencies with the Expo CLI so it picks versions that match your SDK, then add react-native-drax:
+
+```bash
+npx expo install react-native-reanimated react-native-worklets react-native-gesture-handler
+npm install react-native-drax
+```
+
+Or with yarn:
+
+```bash
+npx expo install react-native-reanimated react-native-worklets react-native-gesture-handler
+yarn add react-native-drax
+```
+
+Reanimated 4 works only on the New Architecture. Expo SDK 55 and later always run on the New Architecture.
+
+Wrap your app in `GestureHandlerRootView` with `DraxProvider` inside it, as in the [Hello World](#hello-world) example below.
+
+[Run on web with Expo](/guides/web-support).
 
 ## Installation
 
@@ -28,10 +50,10 @@ yarn add react-native-drax
 
 ### Peer Dependencies
 
-Drax requires Reanimated and Gesture Handler as peer dependencies:
+Drax requires Reanimated and Gesture Handler as peer dependencies. `react-native-worklets` is required by Reanimated 4, so install it alongside Reanimated:
 
 ```bash
-npm install react-native-reanimated react-native-gesture-handler
+npm install react-native-reanimated react-native-worklets react-native-gesture-handler
 ```
 
 | Peer Dependency | Version |
@@ -42,7 +64,7 @@ npm install react-native-reanimated react-native-gesture-handler
 | `react-native-gesture-handler` | >= 2.0.0 (v3 recommended) |
 
 :::tip
-Drax works best with Gesture Handler v3 (beta). v2 is supported via a compatibility layer with reduced performance.
+Gesture Handler v2 and v3 both work. Drax works best with v3; v2 is supported via a compatibility layer with reduced performance.
 :::
 
 ### Setup Reanimated
