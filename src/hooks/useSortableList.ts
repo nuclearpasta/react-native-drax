@@ -153,6 +153,9 @@ export const useSortableList = <T,>(
   const pressActiveRef = useRef(false);
   /** Unblocks cells that onItemTouchStart blocked, when the press ends. */
   const pressBlockReleasesRef = useRef<(() => void)[]>([]);
+  /** The gesture begin's grab offset of a press that undid the flush, for its
+   *  drag start (SortableItem). */
+  const undoneGrabRef = useRef<{ index: number; grabOffset: Position } | undefined>(undefined);
   /**
    * Pending reorder during drag. Tracks the desired display order
    * as indices into rawData. Updated by moveDraggedItem (ref, not state).
@@ -793,13 +796,14 @@ export const useSortableList = <T,>(
    */
   const onItemTouchStart = (
     index: number,
-    getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
+    getGeometry: () => { drawn: Position; grabOffset: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
     unblock: () => void
   ): boolean => {
     // A press is down. Gesture Handler's begin reaches JS before RN's touch
     // start (the container's setPressActive): hold the flush from here, or a
     // flush landing between them renders another item in this cell.
     pressActiveRef.current = true;
+    undoneGrabRef.current = undefined;
     const flushed = lastFlushRef.current;
     if (!flushed) return false;
     lastFlushRef.current = undefined;
@@ -839,6 +843,10 @@ export const useSortableList = <T,>(
       pressBlockReleasesRef.current.push(unblock);
       return true;
     }
+    // The undo draws the old item where the begin saw it, a render and a UI
+    // frame from now; the long press can activate first and measure the cell
+    // at its own layout (#393). Its drag takes the begin's grab offset.
+    undoneGrabRef.current = { index, grabOffset: geometry.grabOffset };
     committedOrderRef.current = flushed.order;
     committedKeyOrderRef.current = flushed.keys;
     committedShiftsRef.current = flushed.shifts;
@@ -1401,6 +1409,7 @@ export const useSortableList = <T,>(
     dragActiveRef,
     setPressActive,
     onItemTouchStart,
+    undoneGrabRef,
     draggedDisplayIndexRef,
     dragStartIndexRef,
     shiftsRef,

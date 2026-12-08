@@ -4,6 +4,7 @@ import type { ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
+import { runOnUI } from 'react-native-worklets';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
@@ -195,10 +196,11 @@ const SortableItemInner = ({
     fixedKeys,
     dragStartIndexRef,
     onItemTouchStart,
+    undoneGrabRef,
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
-  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV } = useDraxContext();
+  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV, grabOffsetSV, hoverPositionSV } = useDraxContext();
 
   const originalIndex = originalIndexes[index] ?? index;
   const item = rawData[originalIndex];
@@ -245,6 +247,7 @@ const SortableItemInner = ({
         const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
         return {
           drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
+          grabOffset: event.grabOffset,
           layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
           origin: { x: pos.x - entry.x, y: pos.y - entry.y },
         };
@@ -334,6 +337,19 @@ const SortableItemInner = ({
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.
           dragActiveRef.current = true;
+          // A press that undid the flush grabs the cell as the begin saw it
+          // (see onItemTouchStart): move the hover with the grab offset.
+          const undone = undoneGrabRef.current;
+          undoneGrabRef.current = undefined;
+          if (undone?.index === index) {
+            runOnUI((grab: Position) => {
+              'worklet';
+              const was = grabOffsetSV.value;
+              const hover = hoverPositionSV.value;
+              grabOffsetSV.value = grab;
+              hoverPositionSV.value = { x: hover.x + was.x - grab.x, y: hover.y + was.y - grab.y };
+            })(undone.grabOffset);
+          }
           draxViewProps.onDragStart?.(event);
         }}
         onDragEnd={(event) => {

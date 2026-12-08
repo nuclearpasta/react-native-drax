@@ -672,3 +672,98 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
     });
   });
 });
+
+// #393: the same press on a 3-column grid (FlatList numColumns). Cells are
+// 100x100; the list drags A to slot 1, so cell1 (B) is drawn over slot 0.
+describe('SortableContainer: a press across the post-drop flush on a grid', () => {
+  const CELL = 100;
+  const GRID = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const at = (i: number) => ({ x: (i % 3) * CELL, y: Math.floor(i / 3) * CELL });
+  const centre = (i: number) => ({ x: at(i).x + CELL / 2, y: at(i).y + CELL / 2 });
+  const GridList = ({ onReorder }: { onReorder: jest.Mock }) => {
+    const [data, setData] = useState<string[]>(GRID);
+    const handle = useSortableList({
+      id: 'list', data, keyExtractor: (i) => i, numColumns: 3, onDragStart,
+      onReorder: (event) => { onReorder(event); setData(event.data); },
+    });
+    useLayoutEffect(() => { sortable = handle; });
+    return (
+      <SortableContainer sortable={handle} scrollRef={{ current: null }}>
+        {handle.data.map((item, index) => (
+          <SortableItem key={`cell${index}`} sortable={handle} index={index}>{item}</SortableItem>
+        ))}
+      </SortableContainer>
+    );
+  };
+  const setupGrid = () => {
+    mockDraxProps.clear();
+    onDragStart.mockClear();
+    const onReorder = jest.fn();
+    act(() => { root = create(<><Dispatcher /><GridList onReorder={onReorder} /></>); });
+    mockCtx.spatialIndexSV.value = [
+      entry('list', -1, 0, 0, 3 * CELL, 2 * CELL, true),
+      ...GRID.map((_k, i) => entry(`cell${i}`, 0, at(i).x, at(i).y, CELL, CELL)),
+    ];
+    act(() => GRID.forEach((_k, i) => mockDraxProps.get(`cell${i}`)!.onMeasure!({ ...at(i), width: CELL, height: CELL } as never)));
+    act(() => mockDraxProps.get('list')!.onMeasure!({ x: 0, y: 0, width: 3 * CELL, height: 2 * CELL } as never));
+    settle();
+    return { onReorder };
+  };
+  // Long-press activation. `drawn` is where the cell is drawn on that frame:
+  // Gesture Handler's offset of the finger in the view.
+  const activate = (id: string, finger: { x: number; y: number }, drawn: { x: number; y: number }) => {
+    receiver = '';
+    mockCtx.dragPhaseSV.value = 'idle';
+    mockCtx.draggedIdSV.value = id;
+    mockCtx.grabOffsetSV.value = { x: finger.x - drawn.x, y: finger.y - drawn.y };
+    mockCtx.startPositionSV.value = finger;
+    mockCtx.hoverPositionSV.value = drawn;
+    act(() => mockCtx.handleDragStart(id, finger, { x: 0, y: 0 }));
+    settle();
+  };
+  // What useDragGesture's onUpdate draws for the finger: the hover's rect.
+  const hoverFor = (finger: { x: number; y: number }) => {
+    const grab = mockCtx.grabOffsetSV.value;
+    return { x: finger.x - grab.x, y: finger.y - grab.y };
+  };
+
+  // Native iOS /reorderable-grid (#393, 3/75 at 0.29-0.33 s gaps): Gesture
+  // Handler hit-tested the frame before the flush (cell1 is B, drawn over
+  // slot 0), so the touch undid the flush. Its long press activated before
+  // the restored shift was drawn again: cell1 was measured at its own layout
+  // (slot 1), the hover was drawn one column right of the finger and B
+  // landed one slot past the target.
+  it('a long press that activates before the undo is drawn grabs the tile where it was pressed', () => {
+    const { onReorder } = setupGrid();
+    start('cell0', centre(0));
+    move(centre(0), 'cell0');
+    move(centre(1), 'cell1');
+    releaseAt('cell0');
+    expect(onReorder).toHaveBeenLastCalledWith(expect.objectContaining({ data: ['B', 'A', 'C', 'D', 'E', 'F'] }));
+    finishSnap();
+    expect(mockDraxProps.get('cell1')!.children).toBe('A'); // the flush rendered
+
+    const finger = centre(0);
+    touchCell('cell1', finger);
+    act(() => mockDraxProps.get('cell1')!.onGestureBegin?.({ finger, grabOffset: { x: CELL / 2, y: CELL / 2 }, touch: true }));
+    settle();
+    expect(mockDraxProps.get('cell1')!.children).toBe('B'); // undone
+
+    activate('cell1', finger, at(1)); // drawn at its layout, without B's shift
+    move(finger, 'cell1');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    expect(hoverFor(finger)).toEqual(at(0));
+
+    // Drag B to slot 4: the hover is over slot 4, and so is its receiver.
+    const target = centre(4);
+    const hover = hoverFor(target);
+    const hoverCentre = { x: hover.x + CELL / 2, y: hover.y + CELL / 2 };
+    const under = Math.floor(hoverCentre.y / CELL) * 3 + Math.floor(hoverCentre.x / CELL);
+    move(hoverCentre, `cell${under}`); // slots 2-5 show their own cells
+    releaseAt('cell1');
+    touch('onTouchEnd', 0);
+    expect(onReorder).toHaveBeenLastCalledWith(expect.objectContaining({
+      fromItem: 'B', fromIndex: 0, toIndex: 4, data: ['A', 'C', 'D', 'E', 'B', 'F'],
+    }));
+  });
+});
