@@ -163,10 +163,10 @@ const SortableItemInner = ({
     scrollPositionJSRef,
     onItemSnapEndRef,
     dragActiveRef,
+    setPressActive,
     fixedKeys,
     dragStartIndexRef,
     onItemTouchStart,
-    setPressActive,
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
