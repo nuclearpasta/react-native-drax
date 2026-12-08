@@ -933,12 +933,12 @@ export interface SortableListInternal<T> {
    *  clear). `unblock` then runs when the list's last touch ends. */
   onItemTouchStart: (
     index: number,
-    getGeometry: () => { drawn: Position; grabOffset: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
+    getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
     unblock: () => void
   ) => boolean;
-  /** Cell `index` and the gesture begin's grab offset of the press whose
+  /** Cell `index` and where the gesture begin saw it drawn, for the press whose
    *  onItemTouchStart undid the flush, until that cell's drag starts. */
-  undoneGrabRef: RefObject<{ index: number; grabOffset: Position } | undefined>;
+  undoneDrawnRef: RefObject<{ index: number; drawn: Position } | undefined>;
   /** Current display index of the dragged item (updated during live reorder) */
   draggedDisplayIndexRef: RefObject<number | undefined>;
   /** Original display index where the drag started */

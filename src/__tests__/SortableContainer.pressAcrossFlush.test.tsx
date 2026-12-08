@@ -733,7 +733,9 @@ describe('SortableContainer: a press across the post-drop flush on a grid', () =
   // the restored shift was drawn again: cell1 was measured at its own layout
   // (slot 1), the hover was drawn one column right of the finger and B
   // landed one slot past the target.
-  it('a long press that activates before the undo is drawn grabs the tile where it was pressed', () => {
+  // Drops A on slot 1 and presses cell1, which shows A again after the flush:
+  // the press undoes it, so cell1 shows B drawn over slot 0.
+  const pressUndone = () => {
     const { onReorder } = setupGrid();
     start('cell0', centre(0));
     move(centre(0), 'cell0');
@@ -748,7 +750,11 @@ describe('SortableContainer: a press across the post-drop flush on a grid', () =
     act(() => mockDraxProps.get('cell1')!.onGestureBegin?.({ finger, grabOffset: { x: CELL / 2, y: CELL / 2 }, touch: true }));
     settle();
     expect(mockDraxProps.get('cell1')!.children).toBe('B'); // undone
+    return { onReorder, finger };
+  };
 
+  it('a long press that activates before the undo is drawn grabs the tile where it was pressed', () => {
+    const { onReorder, finger } = pressUndone();
     activate('cell1', finger, at(1)); // drawn at its layout, without B's shift
     move(finger, 'cell1');
     expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
@@ -765,5 +771,21 @@ describe('SortableContainer: a press across the post-drop flush on a grid', () =
     expect(onReorder).toHaveBeenLastCalledWith(expect.objectContaining({
       fromItem: 'B', fromIndex: 0, toIndex: 4, data: ['A', 'C', 'D', 'E', 'B', 'F'],
     }));
+  });
+
+  // The finger drifts while the long press runs. The tile stays where it is
+  // drawn, under the finger: the grab offset is the finger at activation minus
+  // the cell's position, whether or not the undo was drawn at activation.
+  it.each([
+    ['before', at(1)],
+    ['after', at(0)],
+  ])('a long press that activates %s the undo is drawn, with the finger moved, keeps the tile under it', (_when, drawn) => {
+    const { finger } = pressUndone();
+    const moved = { x: finger.x + 12, y: finger.y + 8 };
+    activate('cell1', moved, drawn);
+    move(moved, 'cell1');
+    expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    expect(hoverFor(moved)).toEqual(at(0));
+    expect(mockCtx.grabOffsetSV.value).toEqual({ x: CELL / 2 + 12, y: CELL / 2 + 8 });
   });
 });

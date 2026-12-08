@@ -196,7 +196,7 @@ const SortableItemInner = ({
     fixedKeys,
     dragStartIndexRef,
     onItemTouchStart,
-    undoneGrabRef,
+    undoneDrawnRef,
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
@@ -236,8 +236,11 @@ const SortableItemInner = ({
   // RN touch events (the container's setPressActive): its pointer's release
   // ends the press (#388).
   const gestureBeginRef = useRef<((event: DraxGestureBeginEvent) => void) | undefined>(undefined);
+  // The registry keeps the first onDragStart until the draggable flags change.
+  const indexRef = useRef(index);
   useLayoutEffect(() => {
     if (Platform.OS === 'web') trackWebPointers();
+    indexRef.current = index;
     gestureBeginRef.current = (event: DraxGestureBeginEvent) => {
       const block = onItemTouchStart?.(index, () => {
         const entries = spatialIndexSV.value;
@@ -247,7 +250,6 @@ const SortableItemInner = ({
         const pos = computeAbsolutePositionWorklet(entryIndex, entries, scrollOffsetsSV.value);
         return {
           drawn: { x: event.finger.x - event.grabOffset.x, y: event.finger.y - event.grabOffset.y },
-          grabOffset: event.grabOffset,
           layout: { x: pos.x, y: pos.y, width: entry.width, height: entry.height },
           origin: { x: pos.x - entry.x, y: pos.y - entry.y },
         };
@@ -337,18 +339,23 @@ const SortableItemInner = ({
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.
           dragActiveRef.current = true;
-          // A press that undid the flush grabs the cell as the begin saw it
-          // (see onItemTouchStart): move the hover with the grab offset.
-          const undone = undoneGrabRef.current;
-          undoneGrabRef.current = undefined;
-          if (undone?.index === index) {
+          // A press that undid the flush grabs the cell where the begin saw it
+          // (see onItemTouchStart): the finger at activation minus that
+          // position, which also covers the finger's move during the hold.
+          // A no-op when activation measured the cell where it is drawn.
+          const undone = undoneDrawnRef.current;
+          undoneDrawnRef.current = undefined;
+          if (undone?.index === indexRef.current) {
             runOnUI((grab: Position) => {
               'worklet';
               const was = grabOffsetSV.value;
               const hover = hoverPositionSV.value;
               grabOffsetSV.value = grab;
               hoverPositionSV.value = { x: hover.x + was.x - grab.x, y: hover.y + was.y - grab.y };
-            })(undone.grabOffset);
+            })({
+              x: event.dragAbsolutePosition.x - undone.drawn.x,
+              y: event.dragAbsolutePosition.y - undone.drawn.y,
+            });
           }
           draxViewProps.onDragStart?.(event);
         }}
