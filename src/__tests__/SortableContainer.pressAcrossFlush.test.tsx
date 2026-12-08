@@ -544,8 +544,26 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
 
   describe('web', () => {
     const nativeOS = Platform.OS;
-    beforeEach(() => { Platform.OS = 'web'; });
-    afterEach(() => { Platform.OS = nativeOS; });
+    // The page's pointer listeners (none in jest; window is globalThis).
+    const listeners = new Map<string, Set<() => void>>();
+    const win = globalThis as Record<string, unknown>;
+    beforeEach(() => {
+      Platform.OS = 'web';
+      listeners.clear();
+      win.addEventListener = (type: string, l: () => void) => {
+        listeners.set(type, (listeners.get(type) ?? new Set()).add(l));
+      };
+      win.removeEventListener = (type: string, l: () => void) => listeners.get(type)?.delete(l);
+    });
+    afterEach(() => {
+      Platform.OS = nativeOS;
+      delete win.addEventListener;
+      delete win.removeEventListener;
+    });
+    const mouseUp = () => {
+      act(() => [...(listeners.get('pointerup') ?? [])].forEach((l) => l()));
+      settle();
+    };
 
     // #378 review (Chromium mobile g350 C 3/30; Safari zz-ctl C 14/14 with
     // the press +35..+37 ms after onSnapEnd): flushIfReady runs in a frame,
@@ -579,14 +597,40 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
       touch('onTouchEnd', 0);
     });
 
-    // A mouse press gets no RN touch end (setPressActive), so its begin
-    // must not hold or undo the flush.
-    it('a mouse press does not hold the flush', () => {
+    // #388 (Chromium desktop, single column, mouse press 250-400 ms after
+    // the drop: C or A lifted in 13/20). A mouse press sends no RN touch
+    // events, so only Gesture Handler's begin sees it: the same old-DOM hit
+    // test as above must undo the flush, and the release must let it apply.
+    it('a mouse press hit-tested on the old DOM while the flush commits drags the row it pressed', () => {
+      setup();
+      dragADownTwoAndRelease();
+      act(() => {
+        mockCtx.hoverPositionSV.finishSnap();
+        for (let g = 0; g < 200 && (mockUIQueue.length || mockJSQueue.length || jest.getTimerCount()); g++) {
+          if (mockUIQueue.length) mockUIQueue.shift()!();
+          else if (mockJSQueue.length) mockJSQueue.shift()!();
+          else jest.runOnlyPendingTimers();
+        }
+        expect(mockDraxProps.get('cell1')!.children).toBe('B'); // not committed yet
+        mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 }, touch: false });
+      });
+      settle();
+      expect(mockDraxProps.get('cell1')!.children).toBe('B');
+      mockCtx.dragPhaseSV.value = 'idle';
+      start('cell1', slot(0));
+      move(slot(0), 'cell1');
+      expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    });
+
+    it('a mouse press holds the flush until the mouse is released', () => {
       setup();
       dragADownTwoAndRelease();
       ghBegin('cell1', slot(0), 40, false);
       finishSnap();
+      expect(sortable.data).toEqual(KEYS);
+      mouseUp();
       expect(sortable.data).toEqual(MOVED);
+      expect(mockDraxProps.get('cell0')!.children).toBe('B');
     });
   });
 });
