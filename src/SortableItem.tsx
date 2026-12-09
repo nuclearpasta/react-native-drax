@@ -4,6 +4,7 @@ import type { ViewStyle } from 'react-native';
 import { Platform } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
+import { runOnUI } from 'react-native-worklets';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
@@ -195,10 +196,11 @@ const SortableItemInner = ({
     fixedKeys,
     dragStartIndexRef,
     onItemTouchStart,
+    undoneDrawnRef,
   } = sortable._internal;
 
   // Get hoverReadySV and draggedIdSV from DraxContext (provider-level SharedValues)
-  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV } = useDraxContext();
+  const { hoverReadySV, draggedIdSV, spatialIndexSV, scrollOffsetsSV, grabOffsetSV, hoverPositionSV } = useDraxContext();
 
   const originalIndex = originalIndexes[index] ?? index;
   const item = rawData[originalIndex];
@@ -234,8 +236,11 @@ const SortableItemInner = ({
   // RN touch events (the container's setPressActive): its pointer's release
   // ends the press (#388).
   const gestureBeginRef = useRef<((event: DraxGestureBeginEvent) => void) | undefined>(undefined);
+  // The registry keeps the first onDragStart until the draggable flags change.
+  const indexRef = useRef(index);
   useLayoutEffect(() => {
     if (Platform.OS === 'web') trackWebPointers();
+    indexRef.current = index;
     gestureBeginRef.current = (event: DraxGestureBeginEvent) => {
       const block = onItemTouchStart?.(index, () => {
         const entries = spatialIndexSV.value;
@@ -334,6 +339,24 @@ const SortableItemInner = ({
           // Sync in handleDragStart, after the previous drag's finalize:
           // the list is busy before this drag's first monitor update.
           dragActiveRef.current = true;
+          // A press that undid the flush grabs the cell where the begin saw it
+          // (see onItemTouchStart): the finger at activation minus that
+          // position, which also covers the finger's move during the hold.
+          // A no-op when activation measured the cell where it is drawn.
+          const undone = undoneDrawnRef.current;
+          undoneDrawnRef.current = undefined;
+          if (undone?.index === indexRef.current) {
+            runOnUI((grab: Position) => {
+              'worklet';
+              const was = grabOffsetSV.value;
+              const hover = hoverPositionSV.value;
+              grabOffsetSV.value = grab;
+              hoverPositionSV.value = { x: hover.x + was.x - grab.x, y: hover.y + was.y - grab.y };
+            })({
+              x: event.dragAbsolutePosition.x - undone.drawn.x,
+              y: event.dragAbsolutePosition.y - undone.drawn.y,
+            });
+          }
           draxViewProps.onDragStart?.(event);
         }}
         onDragEnd={(event) => {

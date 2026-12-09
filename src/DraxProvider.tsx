@@ -90,29 +90,40 @@ export const DraxProvider = ({
   }, []);
 
   // ── Callback dispatch ──────────────────────────────────────────────
-  const { handleDragStart, handleReceiverChange, handleDragEnd, handleViewUnregister } =
-    useCallbackDispatch({
-      getViewEntry,
-      spatialIndexSV,
-      scrollOffsetsSV,
-      draggedIdSV,
-      receiverIdSV,
-      rejectedReceiverIdSV,
-      dragPhaseSV,
-      hoverPositionSV,
-      grabOffsetSV,
-      startPositionSV,
-      needsUpdatesSV,
-      setHoverContent,
-      hoverReadySV,
-      hoverClearDeferredRef,
-      hoverStylesRef,
-      onProviderDragStart,
-      onProviderDrag,
-      onProviderDragEnd,
-      droppedItemsRef,
-    });
-  onBeforeUnregisterRef.current = handleViewUnregister;
+  const dispatch = useCallbackDispatch({
+    getViewEntry,
+    spatialIndexSV,
+    scrollOffsetsSV,
+    draggedIdSV,
+    receiverIdSV,
+    rejectedReceiverIdSV,
+    dragPhaseSV,
+    hoverPositionSV,
+    grabOffsetSV,
+    startPositionSV,
+    needsUpdatesSV,
+    setHoverContent,
+    hoverReadySV,
+    hoverClearDeferredRef,
+    hoverStylesRef,
+    onProviderDragStart,
+    onProviderDrag,
+    onProviderDragEnd,
+    droppedItemsRef,
+  });
+  const dispatchRef = useRef(dispatch);
+  dispatchRef.current = dispatch;
+  onBeforeUnregisterRef.current = dispatch.handleViewUnregister;
+  // Stable identities: every view's gesture worklets close over these, and a
+  // changed closure re-registers the gesture on the UI thread. A touch's
+  // begin in between is lost, so a re-press right after a drop could skip
+  // the post-drop flush checks (#393; #378 for onGestureBegin).
+  const handleDragStart = useCallback<DraxInternalContextValue['handleDragStart']>(
+    (...args) => dispatchRef.current.handleDragStart(...args), []);
+  const handleReceiverChange = useCallback<DraxInternalContextValue['handleReceiverChange']>(
+    (...args) => dispatchRef.current.handleReceiverChange(...args), []);
+  const handleDragEnd = useCallback<DraxInternalContextValue['handleDragEnd']>(
+    (...args) => dispatchRef.current.handleDragEnd(...args), []);
   // A drag in flight at unmount never reaches handleDragEnd. draggedIdSV is
   // this provider's scroll-block owner (see useCallbackDispatch).
   useEffect(() => () => setWebTouchScrollBlocked(draggedIdSV, false), [draggedIdSV]);

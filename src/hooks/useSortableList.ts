@@ -153,6 +153,9 @@ export const useSortableList = <T,>(
   const pressActiveRef = useRef(false);
   /** Unblocks cells that onItemTouchStart blocked, when the press ends. */
   const pressBlockReleasesRef = useRef<(() => void)[]>([]);
+  /** Where the gesture begin saw the cell drawn, for a press that undid the
+   *  flush: its drag start (SortableItem) grabs the cell there. */
+  const undoneDrawnRef = useRef<{ index: number; drawn: Position } | undefined>(undefined);
   /**
    * Pending reorder during drag. Tracks the desired display order
    * as indices into rawData. Updated by moveDraggedItem (ref, not state).
@@ -800,6 +803,7 @@ export const useSortableList = <T,>(
     // start (the container's setPressActive): hold the flush from here, or a
     // flush landing between them renders another item in this cell.
     pressActiveRef.current = true;
+    undoneDrawnRef.current = undefined;
     const flushed = lastFlushRef.current;
     if (!flushed) return false;
     lastFlushRef.current = undefined;
@@ -839,6 +843,10 @@ export const useSortableList = <T,>(
       pressBlockReleasesRef.current.push(unblock);
       return true;
     }
+    // The undo draws the old item where the begin saw it, a render and a UI
+    // frame from now; the long press can activate first and measure the cell
+    // at its own layout (#393). Its drag grabs the cell where the begin saw it.
+    undoneDrawnRef.current = { index, drawn };
     committedOrderRef.current = flushed.order;
     committedKeyOrderRef.current = flushed.keys;
     committedShiftsRef.current = flushed.shifts;
@@ -1401,6 +1409,7 @@ export const useSortableList = <T,>(
     dragActiveRef,
     setPressActive,
     onItemTouchStart,
+    undoneDrawnRef,
     draggedDisplayIndexRef,
     dragStartIndexRef,
     shiftsRef,

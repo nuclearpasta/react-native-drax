@@ -936,6 +936,9 @@ export interface SortableListInternal<T> {
     getGeometry: () => { drawn: Position; layout: Position & ViewDimensions; origin: Position } | undefined,
     unblock: () => void
   ) => boolean;
+  /** Cell `index` and where the gesture begin saw it drawn, for the press whose
+   *  onItemTouchStart undid the flush, until that cell's drag starts. */
+  undoneDrawnRef: RefObject<{ index: number; drawn: Position } | undefined>;
   /** Current display index of the dragged item (updated during live reorder) */
   draggedDisplayIndexRef: RefObject<number | undefined>;
   /** Original display index where the drag started */
