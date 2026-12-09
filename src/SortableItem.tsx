@@ -31,6 +31,53 @@ import type {
 
 const DEFAULT_DRAGGED_ITEM_STYLE: ViewStyle = { opacity: 0 };
 
+interface WebPointerEvent {
+  pointerId: number;
+  pointerType: string;
+}
+interface WebWindow {
+  addEventListener: (type: string, listener: (event: WebPointerEvent) => void, capture: boolean) => void;
+  removeEventListener: (type: string, listener: (event: WebPointerEvent) => void, capture: boolean) => void;
+}
+
+// Web: every pointer down now, from capture-phase window listeners installed
+// on the first web SortableItem render (before any press). Gesture Handler's
+// begin carries no pointerId and reaches JS later, so a mouse press finds its
+// pointer here: the last non-touch pointer that went down.
+const downPointers = new Set<number>();
+let lastNonTouchPointer: number | undefined;
+let trackedAdd: WebWindow['addEventListener'] | undefined;
+const trackWebPointers = () => {
+  const win = (globalThis as { window?: WebWindow }).window;
+  if (!win?.addEventListener || trackedAdd === win.addEventListener) return;
+  trackedAdd = win.addEventListener;
+  win.addEventListener('pointerdown', (event) => {
+    downPointers.add(event.pointerId);
+    if (event.pointerType !== 'touch') lastNonTouchPointer = event.pointerId;
+  }, true);
+  const released = (event: WebPointerEvent) => { downPointers.delete(event.pointerId); };
+  win.addEventListener('pointerup', released, true);
+  win.addEventListener('pointercancel', released, true);
+};
+
+/** Web: ends a mouse press when the pointer that began it goes up, or now if it already did. */
+const onWebPointerEnd = (onEnd: () => void) => {
+  const win = (globalThis as { window?: WebWindow }).window;
+  const id = lastNonTouchPointer;
+  if (!win || id === undefined || !downPointers.has(id)) {
+    onEnd();
+    return;
+  }
+  const end = (event: WebPointerEvent) => {
+    if (event.pointerId !== id) return;
+    win.removeEventListener('pointerup', end, true);
+    win.removeEventListener('pointercancel', end, true);
+    onEnd();
+  };
+  win.addEventListener('pointerup', end, true);
+  win.addEventListener('pointercancel', end, true);
+};
+
 /**
  * Isolated hook for SortableItem animated style.
  * Kept separate so the worklet closure only contains SharedValues —
@@ -144,6 +191,7 @@ const SortableItemInner = ({
     scrollPositionJSRef,
     onItemSnapEndRef,
     dragActiveRef,
+    setPressActive,
     fixedKeys,
     dragStartIndexRef,
     onItemTouchStart,
@@ -182,12 +230,13 @@ const SortableItemInner = ({
   // origin (root-relative), read only when a touch follows a flush
   // (onItemTouchStart). On web too: the flush's DOM commit and its shift
   // clear land in later tasks, and a touch in between is hit-tested on the
-  // old DOM or on the new rows at their old shifts. Touch pointers only: a
-  // mouse press gets no RN touch end to clear the press (setPressActive).
+  // old DOM or on the new rows at their old shifts. A mouse press sends no
+  // RN touch events (the container's setPressActive): its pointer's release
+  // ends the press (#388).
   const gestureBeginRef = useRef<((event: DraxGestureBeginEvent) => void) | undefined>(undefined);
   useLayoutEffect(() => {
+    if (Platform.OS === 'web') trackWebPointers();
     gestureBeginRef.current = (event: DraxGestureBeginEvent) => {
-      if (Platform.OS === 'web' && !event.touch) return;
       const block = onItemTouchStart?.(index, () => {
         const entries = spatialIndexSV.value;
         const entryIndex = entries.findIndex((e) => e.id === viewIdRef.current);
@@ -201,6 +250,8 @@ const SortableItemInner = ({
         };
       }, () => setPressBlocked(false));
       if (block) setPressBlocked(true);
+      // After onItemTouchStart, which marks the press active.
+      if (Platform.OS === 'web' && !event.touch) onWebPointerEnd(() => setPressActive(false));
     };
   });
   // Stable identity: it is in the gesture worklets' closure, and a changed

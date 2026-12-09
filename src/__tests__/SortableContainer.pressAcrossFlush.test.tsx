@@ -544,8 +544,35 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
 
   describe('web', () => {
     const nativeOS = Platform.OS;
-    beforeEach(() => { Platform.OS = 'web'; });
-    afterEach(() => { Platform.OS = nativeOS; });
+    // The page's pointer listeners (none in jest; window is globalThis).
+    type Listener = (event: { pointerId: number; pointerType: string }) => void;
+    const listeners = new Map<string, Set<Listener>>();
+    const win = globalThis as Record<string, unknown>;
+    beforeEach(() => {
+      Platform.OS = 'web';
+      listeners.clear();
+      win.addEventListener = (type: string, l: Listener) => {
+        listeners.set(type, (listeners.get(type) ?? new Set()).add(l));
+      };
+      win.removeEventListener = (type: string, l: Listener) => listeners.get(type)?.delete(l);
+    });
+    afterEach(() => {
+      Platform.OS = nativeOS;
+      delete win.addEventListener;
+      delete win.removeEventListener;
+    });
+    // A window pointer event, as the browser dispatches it (capture phase).
+    const pointer = (type: 'pointerdown' | 'pointerup' | 'pointercancel', pointerId: number, pointerType: 'mouse' | 'touch') => {
+      act(() => [...(listeners.get(type) ?? [])].forEach((l) => l({ pointerId, pointerType })));
+      settle();
+    };
+    // The mouse goes down on a row: the window sees pointerdown, then Gesture
+    // Handler's begin reaches JS.
+    const mouseDown = (cell: string) => {
+      pointer('pointerdown', 1, 'mouse');
+      ghBegin(cell, slot(0), 40, false);
+    };
+    const mouseUp = () => pointer('pointerup', 1, 'mouse');
 
     // #378 review (Chromium mobile g350 C 3/30; Safari zz-ctl C 14/14 with
     // the press +35..+37 ms after onSnapEnd): flushIfReady runs in a frame,
@@ -579,11 +606,66 @@ describe('SortableContainer: a press across the post-drop flush keeps its row', 
       touch('onTouchEnd', 0);
     });
 
-    // A mouse press gets no RN touch end (setPressActive), so its begin
-    // must not hold or undo the flush.
-    it('a mouse press does not hold the flush', () => {
+    // #388 (Chromium desktop, single column, mouse press 250-400 ms after
+    // the drop: C or A lifted in 13/20). A mouse press sends no RN touch
+    // events, so only Gesture Handler's begin sees it: the same old-DOM hit
+    // test as above must undo the flush, and the release must let it apply.
+    it('a mouse press hit-tested on the old DOM while the flush commits drags the row it pressed', () => {
       setup();
       dragADownTwoAndRelease();
+      act(() => {
+        mockCtx.hoverPositionSV.finishSnap();
+        for (let g = 0; g < 200 && (mockUIQueue.length || mockJSQueue.length || jest.getTimerCount()); g++) {
+          if (mockUIQueue.length) mockUIQueue.shift()!();
+          else if (mockJSQueue.length) mockJSQueue.shift()!();
+          else jest.runOnlyPendingTimers();
+        }
+        expect(mockDraxProps.get('cell1')!.children).toBe('B'); // not committed yet
+        pointer('pointerdown', 1, 'mouse');
+        mockDraxProps.get('cell1')!.onGestureBegin?.({ finger: slot(0), grabOffset: { x: slot(0).x, y: 40 }, touch: false });
+      });
+      settle();
+      expect(mockDraxProps.get('cell1')!.children).toBe('B');
+      mockCtx.dragPhaseSV.value = 'idle';
+      start('cell1', slot(0));
+      move(slot(0), 'cell1');
+      expect(onDragStart).toHaveBeenLastCalledWith({ index: 0, item: 'B' });
+    });
+
+    it('a mouse press holds the flush until the mouse is released', () => {
+      setup();
+      dragADownTwoAndRelease();
+      mouseDown('cell1');
+      finishSnap();
+      expect(sortable.data).toEqual(KEYS);
+      mouseUp();
+      expect(sortable.data).toEqual(MOVED);
+      expect(mockDraxProps.get('cell0')!.children).toBe('B');
+    });
+
+    // Bugbot on #405 (touch-capable laptop, reproduced 3/3 by review): the
+    // mouse is held on a row during the flush, a touch taps elsewhere and
+    // lifts. That touch's pointerup is not the mouse's release.
+    it('a touch tap while the mouse is held does not end the mouse press', () => {
+      setup();
+      dragADownTwoAndRelease();
+      mouseDown('cell1');
+      finishSnap();
+      pointer('pointerdown', 7, 'touch');
+      pointer('pointerup', 7, 'touch');
+      expect(sortable.data).toEqual(KEYS);
+      mouseUp();
+      expect(sortable.data).toEqual(MOVED);
+    });
+
+    // Bugbot on #405: Gesture Handler's begin reaches JS after the mouse is
+    // already up. Its release is gone, so the press ends now, not on a later
+    // pointer's release.
+    it('a mouse press whose begin reaches JS after the release does not hold the flush', () => {
+      setup();
+      dragADownTwoAndRelease();
+      pointer('pointerdown', 1, 'mouse');
+      pointer('pointerup', 1, 'mouse');
       ghBegin('cell1', slot(0), 40, false);
       finishSnap();
       expect(sortable.data).toEqual(MOVED);
