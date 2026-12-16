@@ -14,7 +14,9 @@ import Admonition from '@theme/Admonition';
 Cross-container drag is experimental. The API may change in future versions.
 </Admonition>
 
-Move items between sortable lists — perfect for multi-column layouts, cross-list reorder, and categorization interfaces.
+Cross-container drag lets you build a kanban-style board in React Native: each column is a sortable list and cards move between columns. This API is experimental and may change.
+
+Drax gives you the drag-and-drop primitives for a board; you render the columns and cards. The same pattern works for any multi-column layout, cross-list reorder or categorization interface.
 
 ## Architecture
 
@@ -28,33 +30,54 @@ Cross-container drag uses three additional primitives:
 
 Each column independently uses `useSortableList` + `SortableContainer` + `SortableItem`.
 
-## Basic Pattern
+## Build a kanban-style board
+
+This board has three columns: To do, In progress and Done. The board keeps the cards of every column in state, and `onTransfer` moves a card from one column to another.
 
 ```tsx
+import { useState } from 'react';
+import { StyleSheet } from 'react-native';
 import {
   DraxProvider,
   useSortableBoard,
   SortableBoardContainer,
-  useSortableList,
-  SortableContainer,
-  SortableItem,
 } from 'react-native-drax';
 
-function CrossListBoard() {
+type Card = { id: string; title: string };
+type ColumnId = 'todo' | 'inProgress' | 'done';
+
+const COLUMN_TITLES: Record<ColumnId, string> = {
+  todo: 'To do',
+  inProgress: 'In progress',
+  done: 'Done',
+};
+
+const initialColumns: Record<ColumnId, Card[]> = {
+  todo: [
+    { id: '1', title: 'Write the spec' },
+    { id: '2', title: 'Design the icons' },
+  ],
+  inProgress: [{ id: '3', title: 'Build the login screen' }],
+  done: [{ id: '4', title: 'Set up the repo' }],
+};
+
+function KanbanBoard() {
   const [columns, setColumns] = useState(initialColumns);
 
-  const board = useSortableBoard({
-    keyExtractor: (item) => item.id,
+  const board = useSortableBoard<Card>({
+    keyExtractor: (card) => card.id,
     onTransfer: ({ item, fromContainerId, toContainerId, fromIndex, toIndex }) => {
+      const from = fromContainerId as ColumnId;
+      const to = toContainerId as ColumnId;
       setColumns((prev) => {
         const next = { ...prev };
-        // Remove from source
-        next[fromContainerId] = prev[fromContainerId].filter((_, i) => i !== fromIndex);
-        // Insert into target
-        next[toContainerId] = [
-          ...prev[toContainerId].slice(0, toIndex),
+        // Remove the card from the source column
+        next[from] = prev[from].filter((_, i) => i !== fromIndex);
+        // Insert it into the target column
+        next[to] = [
+          ...prev[to].slice(0, toIndex),
           item,
-          ...prev[toContainerId].slice(toIndex),
+          ...prev[to].slice(toIndex),
         ];
         return next;
       });
@@ -64,51 +87,88 @@ function CrossListBoard() {
   return (
     <DraxProvider>
       <SortableBoardContainer board={board} style={styles.board}>
-        {Object.entries(columns).map(([colId, items]) => (
-          <Column key={colId} id={colId} items={items} board={board} />
+        {(Object.keys(columns) as ColumnId[]).map((columnId) => (
+          <Column
+            key={columnId}
+            id={columnId}
+            title={COLUMN_TITLES[columnId]}
+            cards={columns[columnId]}
+          />
         ))}
       </SortableBoardContainer>
     </DraxProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  board: { flex: 1, flexDirection: 'row', gap: 8, padding: 8 },
+});
 ```
 
-## Column Component
+## A column is a sortable list
 
-Each column is a standard sortable list:
+Each column is a standard sortable list. `SortableContainer` registers it with the board, so the column needs no board prop. `onReorder` updates the column's own order when you move a card inside it.
 
 ```tsx
-function Column({ id, items, board }) {
-  const [data, setData] = useState(items);
-  const listRef = useRef<FlatList>(null);
+import { useEffect, useRef, useState } from 'react';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
+import {
+  useSortableList,
+  SortableContainer,
+  SortableItem,
+} from 'react-native-drax';
+
+type Card = { id: string; title: string };
+
+function Column({ id, title, cards }: { id: string; title: string; cards: Card[] }) {
+  const [data, setData] = useState(cards);
+  const listRef = useRef<FlatList<Card>>(null);
 
   const sortable = useSortableList({
     id, // Must match the column key
     data,
-    keyExtractor: (item) => item.id,
+    keyExtractor: (card) => card.id,
     onReorder: ({ data }) => setData(data),
   });
 
   // Sync external data changes (from transfers)
-  useEffect(() => { setData(items); }, [items]);
+  useEffect(() => { setData(cards); }, [cards]);
 
   return (
-    <SortableContainer sortable={sortable} scrollRef={listRef}>
-      <FlatList
-        ref={listRef}
-        data={sortable.data}
-        keyExtractor={sortable.stableKeyExtractor}
-        onScroll={sortable.onScroll}
-        onContentSizeChange={sortable.onContentSizeChange}
-        renderItem={({ item, index }) => (
-          <SortableItem sortable={sortable} index={index}>
-            <Card item={item} />
-          </SortableItem>
-        )}
-      />
-    </SortableContainer>
+    <View style={styles.column}>
+      <Text style={styles.columnTitle}>{title}</Text>
+      <SortableContainer sortable={sortable} scrollRef={listRef} style={styles.list}>
+        <FlatList
+          ref={listRef}
+          data={sortable.data}
+          keyExtractor={sortable.stableKeyExtractor}
+          onScroll={sortable.onScroll}
+          onContentSizeChange={sortable.onContentSizeChange}
+          renderItem={({ item, index }) => (
+            <SortableItem sortable={sortable} index={index}>
+              <CardView card={item} />
+            </SortableItem>
+          )}
+        />
+      </SortableContainer>
+    </View>
   );
 }
+
+function CardView({ card }: { card: Card }) {
+  return (
+    <View style={styles.card}>
+      <Text>{card.title}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  column: { flex: 1, backgroundColor: '#f0f0f3', borderRadius: 8, padding: 8 },
+  columnTitle: { fontWeight: '600', marginBottom: 8 },
+  list: { flex: 1 },
+  card: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 8 },
+});
 ```
 
 ## How It Works
@@ -133,9 +193,20 @@ onTransfer: ({ item, fromContainerId, fromIndex, toContainerId, toIndex }) => {
 }
 ```
 
+## What's experimental
+
+Cross-container drag is experimental. The API may change in future versions. That includes `useSortableBoard`, `SortableBoardContainer` and the `onTransfer` event.
+
+Known limits today:
+
+- A card moved into another column can't be dropped after that column's last card. It lands before the last card instead, so in a column with one card every transfer lands at the top. Tracked in [#386](https://github.com/nuclearpasta/react-native-drax/issues/386).
+- When a column is a virtualized list and rows above the drop position are not mounted, the card may not snap into the open slot in the target column. Tracked in [#376](https://github.com/nuclearpasta/react-native-drax/issues/376).
+
 ## Next Steps
 
 - **[Composable API](/guides/composable-api)** — Understanding the primitives
 - **[API: useSortableBoard](/api/hooks/use-sortable-board)** — Full hook reference
 - **[API: SortableBoardContainer](/api/components/sortable-board-container)** — Container reference
 - **[Example: Cross-List Reorder](/examples/cross-list)** — Full working example
+- **[API: Board types](/api/types/board)** — `SortableBoardTransferEvent` and the other board types
+- **[Live demo](https://nuclearpasta.com/react-native-drax/example/cross-list)** — Drag cards between three lists in your browser
