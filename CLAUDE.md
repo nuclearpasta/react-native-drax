@@ -1,6 +1,6 @@
 # react-native-drax
 
-Drag-and-drop framework for React Native (iOS, Android, Web). Package version 1.2.0-rc.3 (npm `latest` is 1.1.0; the 1.x line is the Reanimated 4 rewrite of the old 0.x API).
+Drag-and-drop framework for React Native (iOS, Android, Web). Package version 1.2.0 (npm `latest` is 1.1.0; the 1.x line is the Reanimated 4 rewrite of the old 0.x API).
 
 ## Architecture
 
