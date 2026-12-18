@@ -1,6 +1,6 @@
 {
   "name": "react-native-drax-example",
-  "version": "1.2.0-rc.3",
+  "version": "1.2.0",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",

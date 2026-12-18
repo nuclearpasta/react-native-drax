@@ -8,7 +8,7 @@ Changes marked as (BREAKING) may break your app logic. Changes marked as (BREAKI
 
 ## [Unreleased]
 
-## [1.2.0-rc.3] - 2026-11-30
+## [1.2.0] - 2026-12-18
 
 ### Added
 
@@ -25,7 +25,7 @@ Changes marked as (BREAKING) may break your app logic. Changes marked as (BREAKI
 
 - (BREAKING-TS) `DraxContextValue.rootViewRef` is now a Reanimated `AnimatedRef<View>` instead of `{ current: HostInstance | null }`, so the root view can be measured on the UI thread at drag start. `.current` still holds the host view (#319).
 - `autoScrollIntervalLength` is now honoured by `DraxScrollView` and sortable lists (it was ignored and the interval was fixed at 250 ms) (#326).
-- Peer dependency ranges now match what Drax supports: `react` >=19.0.0 (was >=18.0.0) and `react-native` >=0.78.0 (was >=0.68.0), the versions Reanimated 4 already requires. `react-native-worklets` >=0.3.0 is listed as an optional peer. `react-native-reanimated` ^4.0.0 and `react-native-gesture-handler` >=2.0.0 are unchanged. Gesture Handler 3 stable (3.4.0; was the 3.0.0-beta.2 pin) is supported: since 3.0.0-beta.3 every drop was finalized as a cancel, so cross-container drops snapped back. The example app now uses 3.3.0, the version Expo SDK 58 pins (#306, #309, #320)
+- Peer dependency ranges now match what Drax supports: `react` >=19.0.0 (was >=18.0.0) and `react-native` >=0.78.0 (was >=0.68.0), the versions Reanimated 4 already requires. `react-native-worklets` >=0.3.0 is listed as an optional peer. `react-native-reanimated` ^4.0.0 and `react-native-gesture-handler` >=2.0.0 are unchanged. Gesture Handler 3.3.0 and later is supported (was the 3.0.0-beta.2 pin): since 3.0.0-beta.3 every drop was finalized as a cancel, so cross-container drops snapped back. The example app now uses 3.3.0, the version Expo SDK 58 pins (#306, #309, #320)
 - (BREAKING) Sortable lists (not board columns) fire `onReorder` at release, as 0.11 did, instead of about 350 ms later after the snap animation. The rows still move to their new positions in the list's render at snap end, so `renderItem`'s `info.index` reflects the pre-drop order until the snap ends. Number rows from your own data (for example `data.indexOf(item)`), not from `info.index`. A drag that starts during the previous drop's snap no longer has the parent's echo applied under it (the new drag started from a mix of the old and new order and dropped in the wrong slot), and a drag that starts just after the drop's rows settle no longer measures the first row mid-animation (its slots were off by rows) (#348).
 - A foreign drag over a sortable list (a `DraxView`, or an item from a list outside its board) no longer tracks slots, fires `onDragPositionChange` or shows the drop indicator. It still auto-scrolls the list, as in 0.11, unless `autoScrollForeignDrags` is `false`. Board columns still react to items from other columns of the same board (#326, #337, #351).
 - Behaviour change: receivers are clipped to their parents' visible area again, as in 0.11. A receiver inside a parent view or list (e.g. a list row scrolled out of view) no longer gets drops outside that parent's visible area, so a drop on a view next to an auto-scrolled list reaches that view instead of a hidden row. The `contain` hit test now needs the receiver's visible part to contain the dragged view's whole rect (#350).
@@ -54,6 +54,9 @@ Changes marked as (BREAKING) may break your app logic. Changes marked as (BREAKI
 - Sortable lists: when `data` changes from outside while a row is dragged (for example a quick second drop), the row's pending move is dropped. The drag stays active, but its drop is a cancel: the row snaps back to its own slot, with no `onReorder`. Before, `onReorder` got the old order mapped onto the new data, so an item was lost. A new array with the same keys (a refetch) doesn't count as a change, and rows already slid aside stay put. Rows are no longer measured with their in-flight shift (a refetch mid-drag dropped the row one slot short, and the drag after a drop could start at the wrong slot). The first row of a FlatList is measured by layout, so a quick second drag after the parent echoed `onReorder` no longer starts at the wrong slot with the rows collapsed (#347).
 - Gesture Handler v3: the first long-press after `draggable` flips from `false` to `true` now starts a drag; `draggable` and `longPressDelay` changes reach the pan handler in the same render (#267)
 - Sortable lists with a controlled parent: a long press that starts just after a drop (during the snap, or in the moment after it while the rows move to their new cells) now drags the row under the finger. Before, it could drag the row that the parent's echo then rendered in the pressed cell (pressed B, dragged C) (#378)
+- Web: a mouse press that starts just after a drop now drags the row under the pointer. Before, a quick mouse re-press was hit-tested on the old layout and could lift a different row once the list finished moving (#405, fixes #388)
+- Sortable lists and grids: a quick re-press right after a drop (about 0.3 s) no longer drags the tile one slot past the target (#404, fixes #393)
+- Published typings no longer include declarations tagged `@internal` (`onGestureBegin`, `DraxGestureBeginEvent`, `useDragGesture`; added in #378 after 1.2.0-rc.3 and never shipped). No runtime or public API change (#401, closes #394)
 - A cancelled drag (e.g. `draggable` set to `false` mid-drag) no longer reorders a sortable list: drag updates that reach JS after the drag ended are ignored (#336)
 - Sortable lists: a row that crosses a neighbour and then leaves its list no longer reorders the list when it is released on another receiver, or over nothing more than 100 pt outside the list (the monitor hit-test padding, `MONITOR_HIT_TEST_PADDING` in `src/math.ts`). Leaving the list undoes the pending move and the neighbours slide back, as in 0.11; a row brought back in moves from its start slot again. A release over nothing within that 100 pt padding still counts as a drop in the list (the row takes its last hovered slot and `onReorder` fires), as before. Board columns are unchanged (#345).
 - Foreign drops on a sortable list are indexed at the hover centre, and a drop below the last row appends (#333)
@@ -363,8 +366,8 @@ Complete rewrite of the library. This is a major release with breaking changes f
 
 *(More history to be added later?)*
 
-[Unreleased]: https://github.com/nuclearpasta/react-native-drax/compare/v1.2.0-rc.3...HEAD
-[1.2.0-rc.3]: https://github.com/nuclearpasta/react-native-drax/compare/v1.1.0...v1.2.0-rc.3
+[Unreleased]: https://github.com/nuclearpasta/react-native-drax/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/nuclearpasta/react-native-drax/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/nuclearpasta/react-native-drax/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nuclearpasta/react-native-drax/compare/v0.10.3...v1.0.0
 [0.10.3]: https://github.com/nuclearpasta/react-native-drax/compare/v0.10.2...v0.10.3
